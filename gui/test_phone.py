@@ -42,7 +42,7 @@ if name == "tailscale":
 elif name == "hyprctl" and "exec_cmd" in args[-1]:
     os.makedirs(root + "/proc/999999", exist_ok=True)
     open(root + "/proc/999999/comm", "w").write("hyprlock\n")
-elif name == "hyprctl" and args[0] == "monitors":
+elif name == "hyprctl" and args[:2] == ["-j", "monitors"]:
     print(json.dumps([{"name": "other", "focused": False}, {"name": "eDP-1", "focused": True}]))
 elif name == "hyprctl" and args[0] == "eval":
     os.remove(root + "/crashed")
@@ -51,7 +51,8 @@ elif name == "grim":
 elif name == "systemd-inhibit":
     time.sleep(60)
 '''
-for name in ("tailscale", "hyprctl", "loginctl", "grim", "notify-send", "systemctl", "systemd-inhibit"):
+os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
+for name in ("tailscale", "hyprlock", "hyprctl", "loginctl", "grim", "notify-send", "systemctl", "systemd-inhibit"):
     (BIN / name).write_text(FAKE)
     (BIN / name).chmod(0o755)
 

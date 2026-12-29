@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Black out the laptop OLED after desktop capture. Leave the compositor running."""
+"""Black out the laptop's own screen after desktop capture. Leave the compositor running."""
 import argparse
 import os
 import select
@@ -10,6 +10,8 @@ import fcntl
 import re
 import subprocess
 from pathlib import Path
+
+import compositor
 
 STATE = Path.home() / ".local/state/freefall"
 BACKLIGHT = Path("/sys/class/backlight")
@@ -35,8 +37,29 @@ def request(text, call):
         return "off" if "off" in match.groups() else "on"
 
 
+INTERNAL = ("eDP", "LVDS", "DSI")  # How the connector of a built-in screen is named.
+
+
+def panel():
+    """The output name of the built-in screen, or None."""
+    try:
+        return next((m["name"] for m in compositor.query_sync("monitors") if m["name"].startswith(INTERNAL)), None)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def backlight(name=None):
+    """The backlight of that screen, else the only one there is."""
+    devices = list(BACKLIGHT.iterdir())
+    found = [p for p in devices if name and any(x.endswith("-" + name) for x in p.resolve().parts)]
+    found = found or (devices if len(devices) == 1 else [])
+    if len(found) != 1:
+        raise OSError("No backlight for the built-in screen")
+    return found[0]
+
+
 def brightness(action, *, maintain=False):
-    device, = [p for p in BACKLIGHT.iterdir() if any(x.endswith("-eDP-1") for x in p.resolve().parts)]
+    device = backlight(panel())
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / "brightness.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -85,9 +108,24 @@ UNIT = "freefall-curtain.service"
 MARK = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/" + str(os.getuid()))) / "freefall-virtual-input"
 
 
+CURTAIN = Path(__file__).with_name("curtain")
+
+
+def unsupported():
+    """Why the screen cannot be blacked out here, or None."""
+    if compositor.kind() != "hyprland":
+        return "I can only turn off the laptop screen on Hyprland."
+    if not CURTAIN.exists():
+        return "The screen curtain is not built on this computer, so the screen stays on."
+    if not panel():
+        return "I found no built-in laptop screen."
+
+
 def change(action):
     if action not in ("off", "on"):
         raise ValueError(action)
+    if why := unsupported():
+        return why
     subprocess.run(["systemctl", "--user", "start" if action == "off" else "stop", UNIT],
                    check=True, timeout=12)
     if action == "on":
@@ -95,11 +133,17 @@ def change(action):
     return "Laptop screen blacked out. Touch the laptop to restore it."
 
 
-def counters():
-    # Interrupt counts only. No access to raw input or key contents.
-    wanted = {"i8042", "ELAN9008:00", "ASUE120C:00"}
-    return [p.parent / "per_cpu_count" for p in Path("/sys/kernel/irq").glob("*/actions")
-            if p.read_text().strip() in wanted]
+def counters(irqs=Path("/sys/kernel/irq"), i2c=Path("/sys/bus/i2c/devices")):
+    """Interrupt counts of the keyboard and touch devices. No access to raw input or key contents."""
+    wanted = {"i8042"}
+    for device in i2c.glob("*"):
+        try:
+            if os.readlink(device / "driver").rsplit("/", 1)[-1].startswith("i2c_hid"):
+                wanted |= {device.name.removeprefix("i2c-"), (device / "name").read_text().strip()}
+        except OSError:
+            continue
+    return [p.parent / "per_cpu_count" for p in irqs.glob("*/actions")
+            if wanted & set(p.read_text().strip().split(","))]
 
 
 def snapshot(paths):
@@ -114,8 +158,9 @@ def virtual():
 
 
 def watch():
-    paths = counters()
-    helper = subprocess.Popen([str(Path(__file__).with_name("curtain"))],
+    paths = counters()  # None found: the curtain's own activity events still end it.
+    name = panel()
+    helper = subprocess.Popen([str(CURTAIN), *([name] if name else [])],
                               stdout=subprocess.PIPE, bufsize=0)
     try:
         if helper.stdout.readline() != b"ready\n":
@@ -124,7 +169,7 @@ def watch():
         brightness("off")
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             sock.sendto(b"READY=1", os.environ["NOTIFY_SOCKET"].replace("@", chr(0), 1))
-        level = BACKLIGHT / "amdgpu_bl1" / "brightness"
+        level = backlight(name) / "brightness"
         next_check = 0
         while True:
             if select.select([helper.stdout], [], [], .04)[0]:

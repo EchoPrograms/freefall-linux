@@ -56,6 +56,23 @@ for bad in (("workspace number", None), ("lock", "3"), ("new tab", None), ("rm",
 assert not isinstance(agents.parse_line('ability "notes" do="press super+x"'), Command)
 
 
+# Other words for a light order they taught, for any device, and nothing looser.
+alexa.ready = lambda: True
+kept = abilities.FILE.read_text()
+abilities.FILE.unlink()
+for name, do in (("turn off the lamp", "turn off lamp A"), ("turn on the desk light", "turn on the desk light"),
+                 ("switch the fan off", "turn off the fan light")):
+    learn(name, "say: " + name, "alexa " + do)
+for said, want in (("Lamp off", "turn off lamp A"), ("switch off my lamp A", "turn off lamp A"), ("lamp a off, please", "turn off lamp A"),
+                   ("desk light on", "turn on the desk light"), ("Freefall, switch on the desk light", "turn on the desk light"),
+                   ("turn the fan off", "turn off the fan light"), ("turn off the fan", "turn off the fan light")):
+    assert abilities.exact(said) == (want and ("house lights", want)), (said, abilities.exact(said))
+for said in ("lamp on", "desk light off", "turn on the desk", "turn off the desk light and the fan", "lamp b off", "is the desk light on"):
+    assert abilities.exact(said) is None, said
+alexa.ready = lambda: False
+abilities.FILE.write_text(kept)
+
+
 async def main():
     a, asked = Abilities(), []
     a.url, answers = "x", {}

@@ -112,6 +112,9 @@ def reads_only(words):
     if name == "nmcli":
         return ("-t" in args and "show" in args and not has("--show-secrets", short="s")
                 and not {"add", "modify", "delete", "up", "down", "connect", "edit", "set"} & set(args))
+    if name == "swaymsg":
+        rest = [a for a in args if a not in ("-r", "-p", "--raw", "--pretty")]
+        return len(rest) == 2 and rest[0] in ("-t", "--type") and rest[1].startswith("get_")
     if name == "hyprctl":
         rest = [a for a in args if a not in ("-j", "-i")]
         return bool(rest) and rest[0] in GETTERS

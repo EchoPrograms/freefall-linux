@@ -20,6 +20,7 @@ from freefall.instant import is_browser
 from name import CALL
 
 import alexa
+import compositor
 from ahead import HOLD, informational, steps
 
 MODEL = "d3:lite"
@@ -33,8 +34,9 @@ LIGHTS = "house lights"
 LIGHTS_WHEN = "Turn the lights or lamps in the house on or off, dim them, or change their brightness or colour"
 
 
-def hypr(lua):
-    return ["hyprctl", "dispatch", f"hl.dsp.{lua}"]
+def wm(action, *arg):
+    """What the window manager does. compositor.argv turns it into its program when it is run."""
+    return ["@" + action, *arg]
 
 
 def sound(*args):
@@ -43,14 +45,14 @@ def sound(*args):
 
 # name: (when it is meant, what it does). Text goes on as an instant phrase, a list is a program. {n}: a number they say.
 BASE = {
-    "next workspace": ("Go to the next desktop or workspace, one to the right", hypr('focus({ workspace = "e+1" })')),
-    "previous workspace": ("Go to the previous desktop or workspace, one to the left", hypr('focus({ workspace = "e-1" })')),
-    "workspace number": ("Go to the desktop or workspace with a given number", hypr('focus({ workspace = "{n}" })')),
-    "move window to workspace": ("Move or send the current window to the desktop with a given number", hypr('window.move({ workspace = "{n}" })')),
-    "fullscreen": ("Make the current window fullscreen, or leave fullscreen", hypr("window.fullscreen()")),
-    "close window": ("Close the current window or quit the current app", hypr("window.close()")),
-    "float window": ("Make the current window float or tile again", hypr('window.float({ action = "toggle" })')),
-    "next window": ("Switch to the next or other window", hypr("window.cycle_next()")),
+    "next workspace": ("Go to the next desktop or workspace, one to the right", wm("workspace", "e+1")),
+    "previous workspace": ("Go to the previous desktop or workspace, one to the left", wm("workspace", "e-1")),
+    "workspace number": ("Go to the desktop or workspace with a given number", wm("workspace", "{n}")),
+    "move window to workspace": ("Move or send the current window to the desktop with a given number", wm("move", "{n}")),
+    "fullscreen": ("Make the current window fullscreen, or leave fullscreen", wm("fullscreen")),
+    "close window": ("Close the current window or quit the current app", wm("close")),
+    "float window": ("Make the current window float or tile again", wm("float")),
+    "next window": ("Switch to the next or other window", wm("cycle")),
     "new tab": ("Open a new empty browser tab", "press ctrl+t"),
     "close tab": ("Close the current browser tab", "press ctrl+w"),
     "reopen tab": ("Bring back the browser tab that was just closed", "press ctrl+shift+t"),
@@ -73,7 +75,7 @@ BASE = {
     "undo": ("Undo the last change", "press ctrl+z"),
     "zoom in": ("Make everything on the page bigger", "zoom in"),
     "zoom out": ("Make everything on the page smaller", "zoom out"),
-    "lock": ("Lock the computer", ["loginctl", "lock-session"]),
+    "lock": ("Lock the computer", wm("lock")),
 }
 # These keys mean something else in other programs: ctrl+r searches the history of a shell, ctrl+z stops its program.
 BROWSER = {"new tab", "close tab", "reopen tab", "next tab", "previous tab", "back", "forward", "reload", "top", "bottom", "zoom in", "zoom out", "undo"}
@@ -93,7 +95,7 @@ def program(name, n=None):
     do = BASE.get(name, (0, 0))[1]
     if not isinstance(do, list) or ("{n}" in str(do)) != (n is not None):
         raise ValueError(f"write do with one of: {NAMES}")
-    return [part.replace("{n}", str(n)) for part in do]
+    return compositor.argv([part.replace("{n}", str(n)) for part in do])
 
 
 def plain(text):
@@ -212,6 +214,12 @@ def teaching(text):
         return None  # The model can clarify or handle other wording.
 
 
+def power(order):
+    """("on" or "off", device) of "turn on the desk light", "desk light on" and the like."""
+    if m := re.fullmatch(r"(?:(?:turn|switch) )?(?:(on|off) (?:the |my )?(.+)|(?:the |my )?(.+) (on|off))", order):
+        return m[1] or m[4], m[2] or m[3]
+
+
 def exact(text):
     """Explicit phrases bypass the model. Normalize only equivalent light orders."""
     key = plain(called(text))
@@ -222,11 +230,12 @@ def exact(text):
     if not entry:
         order = re.sub(r"^(?:(?:please|can you|could you|would you|will you)[, ]+)+", "", key)
         order = re.sub(r"[, ]+please$", "", order)
-        m = re.fullmatch(r"(?:(?:turn|switch) )?(?:(on|off) (?:the |my )?lamp(?: a)?|(?:the |my )?lamp(?: a)? (on|off))", order)
-        if m:
-            entry = saved.get("turn " + (m[1] or m[2]) + " the lamp")
-            if entry and not entry["do"].startswith("alexa "):
-                return
+        if said := power(order):
+            # The same order for a device they taught, under its name there or the one Alexa has for it.
+            found = [v for k, v in saved.items() if v["do"].startswith("alexa ") and (taught := power(k)) and taught[0] == said[0]
+                     and said[1] in (taught[1], (power(plain(v["do"][6:])) or (None, None))[1])]
+            if len({v["do"] for v in found}) == 1:
+                entry = found[0]
     if entry and entry["when"].startswith("say: "):
         return resolve(key, entry["do"])
 
@@ -256,10 +265,11 @@ class Abilities:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        runtime = Path(__file__).resolve().parents[1] / "xrt/usr"
+        runtime = Path(__file__).resolve().parents[1] / "xrt/usr"  # Only some installs carry their own.
+        own = dict(XILINX_XRT=str(runtime), LD_LIBRARY_PATH=str(runtime / "lib")) if runtime.is_dir() else {}
         self.server = await asyncio.create_subprocess_exec(
             "flm", "serve", "--decision", MODEL, "--host", "127.0.0.1", "--port", str(port),
-            env=dict(os.environ, XILINX_XRT=str(runtime), LD_LIBRARY_PATH=str(runtime / "lib")),
+            env=dict(os.environ, **own),
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
         url = f"http://127.0.0.1:{port}/v1/"

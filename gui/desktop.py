@@ -1,9 +1,10 @@
-"""Hyprland execution backend for Freefall's approved wire commands."""
+"""Desktop execution backend for Freefall's approved wire commands."""
 
 import asyncio
 import base64
 import json
 import re
+import shutil
 import time
 from contextlib import suppress
 from itertools import groupby
@@ -12,8 +13,16 @@ from pathlib import Path
 from freefall.open_links import link_error
 from freefall.instant import NOTCH_PX
 
+import compositor
+from compositor import query
+
 HERE = Path(__file__).resolve().parent
 HELPERS = HERE.parent / "hypr"
+
+
+def helper(name):
+    """The one that came with Freefall, else the distribution's."""
+    return str(HELPERS / name) if (HELPERS / name).exists() else shutil.which(name) or name
 BUTTONS = {"left": 272, "right": 273, "middle": 274}
 MODS = {"shift": 1, "control": 4, "option": 8, "cmd": 64}
 KEYS = {
@@ -85,10 +94,6 @@ async def call(*args, data=None, timeout=3):
             with suppress(ProcessLookupError):
                 p.kill()
             await p.wait()
-
-
-async def query(which):
-    return json.loads(await call("hyprctl", "-j", which))
 
 
 def simple(name):
@@ -179,6 +184,8 @@ class Desktop:
         self.geometry = None
 
     async def state(self):
+        if not compositor.kind():
+            raise RuntimeError(compositor.MISSING)
         monitors, win = await asyncio.gather(query("monitors"), query("activewindow"))
         m = next((x for x in monitors if x["name"] == self.output), None)
         if not m or not m.get("focused"):
@@ -200,6 +207,8 @@ class Desktop:
     async def cursor(self, w, h):
         m = self.monitor
         pos = await query("cursorpos")
+        if not pos:
+            return None
         a, b = m["width"], m["height"]
         if m["transform"] % 2:
             a, b = b, a
@@ -214,7 +223,7 @@ class Desktop:
     async def send(self, op, **fields):
         if not self.dev:
             self.dev = await asyncio.create_subprocess_exec(
-                HELPERS / "freefall-wayland",
+                helper("freefall-wayland"),
                 "--output",
                 self.output,
                 stdin=asyncio.subprocess.PIPE,
@@ -305,13 +314,7 @@ class Desktop:
             return None
         match = min(matches, key=lambda w: w.get("focusHistoryID", 10000))
         address = match["address"]
-        if not re.fullmatch("0x[0-9a-fA-F]+", address):
-            raise ValueError("Invalid window handle")
-        await call(
-            "hyprctl",
-            "dispatch",
-            'hl.dsp.focus({window="address:' + address + '"})',
-        )
+        await call(*compositor.command("focus", address))
         await asyncio.sleep(0.08)
         if (await query("activewindow")).get("address") == address:
             return match["class"]
@@ -415,13 +418,13 @@ class Desktop:
                 # A key without a use takes Escape's code.
                 # shortcut: Chromium takes no emoji from a key. Paste them if that is ever needed.
                 mark_virtual_input()
-                await call(HELPERS / "wtype", "-k", "XF86Launch9", "-", data=part.encode(), timeout=25)
+                await call(helper("wtype"), "-k", "XF86Launch9", "-", data=part.encode(), timeout=25)
 
     async def rewrite(self, window, old, new):
         """Change text that was typed into a field, from its end. shortcut: it does not see what the user types there themselves."""
         await self.state()
         if window and self.focus.get("address") != window:
-            await call("hyprctl", "dispatch", 'hl.dsp.focus({window="address:' + window + '"})')
+            await call(*compositor.command("focus", window))
             await asyncio.sleep(0.08)
             await self.state()
             if self.focus.get("address") != window:
@@ -472,7 +475,7 @@ class Desktop:
             return {}
         if v == "press" and sorted(a["keys"]) in (["alt", "f4"], ["f4", "option"]):
             # Apps leave this one to the compositor. They still ask about unsaved work.
-            await call("hyprctl", "dispatch", "hl.dsp.window.close()")
+            await call(*compositor.command("close"))
             return {}
         if v == "press":
             mods = 0
@@ -521,6 +524,9 @@ class Desktop:
                 height=frame.height,
                 transform=TRANSFORMS[self.monitor["transform"]],
             )
+            m = self.monitor
+            a, b = (m["height"], m["width"]) if m["transform"] % 2 else (m["width"], m["height"])
+            compositor.moved = {"x": m["x"] + x * a / frame.width / m["scale"], "y": m["y"] + y * b / frame.height / m["scale"]}
 
         if v == "drag":
             x, y = a["x1"], a["y1"]

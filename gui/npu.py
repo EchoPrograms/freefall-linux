@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import socket
 import time
 from pathlib import Path
@@ -44,11 +45,10 @@ class Local:
             runtime = Path(__file__).resolve().parents[1] / "xrt/usr"
             env = dict(
                 os.environ,
-                XILINX_XRT=str(runtime),
-                LD_LIBRARY_PATH=str(runtime / "lib"),
+                **(dict(XILINX_XRT=str(runtime), LD_LIBRARY_PATH=str(runtime / "lib")) if runtime.is_dir() else {}),
             )
             self.server = await asyncio.create_subprocess_exec(
-                "/usr/bin/flm",
+                shutil.which("flm") or "flm",
                 "serve",
                 self.model,
                 "--host",

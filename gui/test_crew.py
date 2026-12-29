@@ -20,7 +20,7 @@ SAFE = [
     "mkdir -p ~/Documents/projects && touch ~/Documents/projects/a.txt", "gio trash ~/Documents/old.txt",
     "ls -la", "cat a.txt | grep -i foo | wc -l", "git status && git log --oneline -3", "find . -name '*.py'", "find ~ -iname '*packing*' -not -path '*/.*' 2>/dev/null | head -20",
     "du -sh . 2>/dev/null", "echo 'rm -rf /; $(x)'", "pacman -Qi bash", "systemctl --user status foo",
-    "hyprctl -j clients", "nmcli -t -f NAME connection show", "ps aux; df -h\nfree -m", "echo \"a;b\" ; pwd",
+    "hyprctl -j clients", "swaymsg -t get_tree", "swaymsg -r -t get_outputs", "nmcli -t -f NAME connection show", "ps aux; df -h\nfree -m", "echo \"a;b\" ; pwd",
     "journalctl -u foo -n 20 2>&1 | tail", "git branch -a", "ls # nothing" .split(" #")[0],
 ]
 JUDGE = [
@@ -31,6 +31,7 @@ JUDGE = [
     "uniq a b", "git diff --output=x", "git -c core.pager=x log", "git branch -D x", "git branch new",
     "git push", "rg --pre sh foo", "date -s 2020", "jq -n env", "ps e", "ps auxe", "systemctl stop x",
     "pacman -Syu", "nmcli -t connection delete x", "nmcli -s -t connection show x", "hyprctl dispatch exec x",
+    "swaymsg exec x", "swaymsg -t command exit", "swaymsg -t get_tree -t run_command exit", "swaymsg -t subscribe -m '[\"window\"]'",
     "gio trash ~", "gio trash /", "gio trash ~/*", "gio trash .", "cd ~ && gio trash Documents", "gio trash --empty",
     "cd ~/.config && grep -r foo .", "gio open x", "journalctl --vacuum-size=1M", "if true; then rm x; fi", "python3 x.py", "tee f", "",
 ]

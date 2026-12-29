@@ -14,6 +14,7 @@ import re
 import secrets
 import signal
 import socket
+import subprocess as sp
 import sys
 import tempfile
 import time
@@ -22,7 +23,8 @@ from pathlib import Path
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from lockscreen import hyprlocks, locked
+import compositor
+from lockscreen import locked, lockers, others
 
 PORT = 47615
 PROC, SYS = Path("/proc"), Path("/sys")
@@ -165,13 +167,13 @@ async def until(condition, seconds):
 async def monitor():
     """The name of the one in use, or None."""
     try:
-        return next(m["name"] for m in json.loads(await run("hyprctl", "monitors", "-j")) if m["focused"])
-    except (TypeError, ValueError, KeyError, StopIteration):
+        return next(m["name"] for m in await compositor.query("monitors") if m["focused"])
+    except (TypeError, ValueError, KeyError, StopIteration, OSError, RuntimeError, sp.SubprocessError):
         return None
 
 
 async def dpms(action):
-    await run("hyprctl", "dispatch", f'hl.dsp.dpms({{ action = "{action}" }})')
+    await run(*compositor.command("dpms", action == "enable"))
 
 
 def mains():
@@ -227,13 +229,11 @@ class Daemon:
 
     async def lock(self):
         async with self.screen:
-            for attempt in range(3):
+            # Lockers are started by the compositor: a child of ours would inherit NoNewPrivileges (no password check) and die with the service.
+            for cmd in compositor.lockers():
                 if locked():
                     break
-                if attempt < 2:  # Through Hyprland: a child of ours would inherit NoNewPrivileges (no password check) and die with the service.
-                    await run("hyprctl", "dispatch", 'hl.dsp.exec_cmd("hyprlock")')
-                else:  # Not first: from a service it may pick another session of this user.
-                    await run("loginctl", "lock-session")
+                await run(*cmd)
                 await until(locked, LOCK_WAIT)
             if locked():
                 self.marker.unlink(missing_ok=True)
@@ -259,15 +259,18 @@ class Daemon:
                 self.seen = True
                 self.marker.touch()  # before the signal: being killed in between must still end in a lock
                 await dpms("enable")  # hyprlock ends the lock with a frame, and a dark display draws none
-                pids = hyprlocks()
+                pids = lockers()
                 for pid in pids:
                     self.tell(pid, signal.SIGUSR1)
-                if not pids:  # It crashed.
-                    await run("hyprctl", "eval", "hl.clear_crashed_lockscreen()")
-                if await until(lambda: not locked(), UNLOCK_WAIT):
+                clear = None if pids or others() else compositor.clear_lock()
+                if clear:  # It crashed.
+                    await run(*clear)
+                if not (pids or clear):
+                    await phone.send(message(ev="error", text="The phone cannot unlock this screen locker."))
+                elif await until(lambda: not locked(), UNLOCK_WAIT):
                     # One that still waits for a password would keep the next one from starting: hypridle looks for it.
-                    await until(lambda: not hyprlocks(), 0.5)
-                    for pid in set(pids) & set(hyprlocks()):
+                    await until(lambda: not lockers(), 0.5)
+                    for pid in set(pids) & set(lockers()):
                         if not locked():
                             self.tell(pid, signal.SIGKILL)
                 else:

@@ -1,19 +1,22 @@
-"""Freefall Guide for Hyprland. All GTK changes happen on the main loop."""
+"""Freefall Guide for Hyprland and Sway. All GTK changes happen on the main loop."""
 
+import compositor
 import json
 import laptop_screen
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess as sp
 import sys
 import threading
 import time
+import tomllib
 from contextlib import suppress
 from pathlib import Path
 
-from gi.repository import GLib, GLibUnix
+from gi.repository import GLib
 
 from ahead import composes, informational, reply, stops, unfinished, while_working
 from details import Details, clock
@@ -23,6 +26,13 @@ from panel import BUSY, OPEN, Crew, Panel, flat, option, summary, usage_text
 from remote import Remote
 from speak import RATE, VOICES, SpeechStream, pieces
 from standby import called, dozes, request
+
+try:
+    from gi.repository import GLibUnix
+
+    signal_add = GLibUnix.signal_add
+except (ImportError, AttributeError):  # PyGObject before 3.52, as in Debian 13.
+    signal_add = GLib.unix_signal_add
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -39,6 +49,23 @@ BRAINS = {
 PREFERENCE = Path.home() / ".config/freefall/guide-model"
 VOICE_PREFERENCE = Path.home() / ".config/freefall/guide-voice"
 FAST = Path.home() / ".config/freefall/guide-fast"  # Read by conversation.py.
+
+
+NO_BRAIN = "No model is installed. Install Codex, Claude Code or FastFlowLM, then start Freefall again."
+
+
+def installed():
+    """The brains this computer can run, in click order."""
+    try:
+        codex = tomllib.loads(PREFERENCE.with_name("config.toml").read_text()).get("codex_bin")
+    except (OSError, ValueError):
+        codex = None
+    have = {
+        "codex": shutil.which(str(codex or "codex")),
+        "claude": shutil.which("claude") or shutil.which(str(Path.home() / ".local/bin/claude")),
+        "local": shutil.which("flm"),
+    }
+    return [name for name in BRAINS if have[name]]
 
 
 def background(fn):
@@ -160,12 +187,12 @@ def label(name, text=""):
 def monitor():
     display = Gdk.Display.get_default()
     try:
-        screens = json.loads(sp.check_output(["hyprctl", "-j", "monitors"], timeout=2))
+        screens = compositor.query_sync("monitors")
         active = next(m for m in screens if m["focused"])
         return display.get_monitor_at_point(active["x"] + 1, active["y"] + 1), active[
             "name"
         ]
-    except (StopIteration, OSError, ValueError, KeyError, sp.SubprocessError):
+    except (StopIteration, OSError, ValueError, KeyError, RuntimeError, sp.SubprocessError):
         return display.get_monitor(0), None
 
 
@@ -189,7 +216,8 @@ class Guide:
         self.fresh = False  # The utterance started after the open question appeared.
         self.steered = None  # Id of the task that was sent more words.
         saved = PREFERENCE.read_text().strip() if PREFERENCE.exists() else ""
-        self.brain = saved if saved in BRAINS else "codex"
+        self.brains = installed()
+        self.brain = saved if saved in self.brains else next(iter(self.brains), "codex")
         saved = VOICE_PREFERENCE.read_text().strip() if VOICE_PREFERENCE.exists() else ""
         self.speaker = saved if saved in VOICES else next(iter(VOICES))
         self.listening = self.pending = self.accepted = self.typing = False
@@ -372,9 +400,9 @@ class Guide:
         self.refresh()
         self.remote.listen()
         GLib.timeout_add(int(TICK * 1000), self.expire)
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.signal_toggle)
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self.signal_cancel)
-        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
+        signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.signal_toggle)
+        signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self.signal_cancel)
+        signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
 
     def signal_toggle(self):
         self.toggle()
@@ -903,6 +931,8 @@ class Guide:
             state = "Error"
         elif self.notice.get_visible():
             state = "Confirm session"
+        elif not self.brains:
+            state = "Install a model"
         elif self.warming:
             state = "Loading…"
         elif self.standby and not (self.pending or self.speech):
@@ -922,7 +952,7 @@ class Guide:
         else:
             state = "Muted" if self.voice else "Ready" if self.sharing else "Voice only"
         if not error:
-            self.status.set_tooltip_text(None)
+            self.status.set_tooltip_text(None if self.brains else NO_BRAIN)
         self.status.set_text(state)
         style(self.status, "live", bool(self.reader and not self.standby))
         style(self.status, "busy", bool(self.pending or self.speech or self.dictating))
@@ -980,6 +1010,9 @@ class Guide:
 
     def ensure_worker(self):
         if self.worker and self.worker.poll() is None:
+            return
+        if not self.brains:
+            self.report_error(NO_BRAIN)
             return
         cmd = [BRAIN, "-I", HERE / "guide.py"]
         if self.brain != "codex":
@@ -1173,11 +1206,11 @@ class Guide:
         self.refresh()
 
     def next_brain(self):
-        names = list(BRAINS)
-        return names[(names.index(self.brain) + 1) % len(names)]
+        names = self.brains or [self.brain]
+        return names[(names.index(self.brain) + 1) % len(names)] if self.brain in names else names[0]
 
     def update_model(self):
-        title, _, hint = BRAINS[self.brain]
+        title, _, hint = BRAINS[self.brain] if self.brains else ("No model", "", "")
         self.model.set_label(title)
         self.model.set_tooltip_text("Switch to " + BRAINS[self.next_brain()][1])
         self.entry.set_placeholder_text(hint)
@@ -1199,6 +1232,8 @@ class Guide:
             self.notice_action(self.cancel)  # Typing instead of answering is not a yes.
         self.accepted = True
         self.ensure_worker()
+        if not self.brains:
+            return
         if self.question:
             self.entry.set_text("")
             if self.typing:
@@ -1830,6 +1865,10 @@ def init():
 
 
 if __name__ == "__main__":
+    if not compositor.kind():
+        with suppress(OSError):  # Started by a key, there is no terminal to read this in.
+            sp.run(["notify-send", "Freefall", compositor.MISSING], timeout=2)
+        sys.exit(compositor.MISSING)
     guide = init()
     start = os.environ.pop("FREEFALL_START", "")
     if os.environ.pop("FREEFALL_START_STANDBY", "") == "1" or start == "standby":

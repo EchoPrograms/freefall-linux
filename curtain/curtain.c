@@ -12,6 +12,7 @@ static struct wl_output *panel;
 static struct wl_seat *seat;
 static struct ext_idle_notifier_v1 *notifier;
 static int blocked, armed;
+static const char *wanted;  // Output to black out. Without one, the first built-in screen.
 static const struct wl_interface *types[10] = { &wl_output_interface };
 static const struct wl_message requests[] = {
     {"set_ctm_for_output", "offfffffff", types}, {"commit", "", NULL}, {"destroy", "", NULL}
@@ -21,7 +22,8 @@ static const struct wl_interface ctm = {"hyprland_ctm_control_manager_v1", 2, 3,
 static void busy(void *data, struct wl_proxy *proxy) { blocked = 1; }
 static void (*listener[])(void) = {(void (*)(void))busy};
 static void output_name(void *data, struct wl_output *o, const char *name) {
-    if (!strcmp(name,"eDP-1")) panel = o;
+    if (wanted ? !strcmp(name,wanted) :
+        !panel && (!strncmp(name,"eDP",3) || !strncmp(name,"LVDS",4) || !strncmp(name,"DSI",3))) panel = o;
 }
 static void geometry(void *d,struct wl_output *o,int x,int y,int w,int h,int s,const char *a,const char *b,int t){}
 static void mode(void *d,struct wl_output *o,unsigned f,int w,int h,int r){}
@@ -47,7 +49,8 @@ static void idle(void *d, struct ext_idle_notification_v1 *n) {
 }
 static void resumed(void *d, struct ext_idle_notification_v1 *n) {puts("activity");}
 static const struct ext_idle_notification_v1_listener watch={idle,resumed};
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc>1) wanted=argv[1];
     setbuf(stdout,NULL);
     struct wl_display *display=wl_display_connect(NULL);
     if (!display) return 1;

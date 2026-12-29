@@ -1,4 +1,4 @@
-"""Hyprland client for Freefall v1. The bundled Session owns all planning and safety."""
+"""Desktop client for Freefall v1. The bundled Session owns all planning and safety."""
 
 import asyncio
 import io
@@ -16,6 +16,7 @@ from freefall.config import load_config
 from freefall.server import dispatch
 from freefall.server.dispatch import SessionBrain
 from freefall.server.session import HEADER, Session
+import compositor
 from desktop import Desktop, call, query
 from name import fit
 from npu import MODEL
@@ -1204,12 +1205,12 @@ class Connection:
                     else:
                         self.emit(id=self.key, action="ability", label=name.capitalize(), detail="")
                         with suppress(RuntimeError, OSError, TimeoutError):  # Then the model finds another way.
-                            await call(*do)
+                            await call(*compositor.argv(do))
                             self.answer = f"Done: {name}."
                             self.view(done=True)
                             return
             await self.setup(r)
-            context = f"Hyprland Linux desktop. Now: {time.strftime('%A %-d %B %Y, %H:%M')}. Recent conversation including any unsuccessful attempts:\n"
+            context = f"{compositor.about()} Now: {time.strftime('%A %-d %B %Y, %H:%M')}. Recent conversation including any unsuccessful attempts:\n"
             context += "\n".join(
                 f"{role}: {content[:300]}"
                 for role, content in r.get("history", [])[-6:]

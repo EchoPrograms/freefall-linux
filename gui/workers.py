@@ -22,7 +22,7 @@ def claude_exe():
 
 
 def codex_exe():
-    return shutil.which("codex") or "/usr/bin/codex"
+    return shutil.which("codex") or "codex"
 
 
 def shorten(text, n=90):
