@@ -1,0 +1,13 @@
+[Unit]
+Description=Freefall Guide for Hyprland
+PartOf=graphical-session.target
+
+[Service]
+Type=notify
+WorkingDirectory=%h/.local/opt/freefall/gui
+ExecStart=/usr/bin/python3 app.py
+Environment=GDK_BACKEND=wayland
+TimeoutStartSec=8s
+TimeoutStopSec=4s
+KillMode=control-group
+UMask=0077

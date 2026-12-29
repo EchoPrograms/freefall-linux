@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#1d1f26</color>
+    <color name="field">#12141a</color>
+    <color name="border">#454752</color>
+    <color name="border_strong">#555965</color>
+    <color name="text">#f3f4f7</color>
+    <color name="secondary">#c1c5cf</color>
+    <color name="accent_text">#ff7246</color>
+    <color name="ok">#7de4b4</color>
+    <color name="error">#ff7993</color>
+    <color name="pressed">#33ffffff</color>
+    <color name="raised">#262932</color>
+    <color name="live_border">#ff8fa5</color>
+</resources>

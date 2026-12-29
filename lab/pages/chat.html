@@ -1,0 +1,6 @@
+<!doctype html><meta charset=utf8><title>Messages</title><script src=state.js></script>
+<style>body{font:16px sans-serif;margin:0;display:flex;height:100vh}nav{width:240px;background:#eee;padding:12px}nav button{display:block;width:100%;padding:12px;margin-bottom:6px;text-align:left;border:0;background:#fff;font-size:16px}main{flex:1;display:flex;flex-direction:column;padding:20px}#log{flex:1}form{display:flex;gap:8px}input{flex:1;padding:10px;font-size:16px}</style>
+<nav><button onclick="go('Maya Lin')">Maya Lin</button><button onclick="go('Mark Olsen')">Mark Olsen</button><button onclick="go('Book club')">Book club</button></nav>
+<main><h2 id=who>Choose a chat</h2><div id=log></div><form onsubmit="send();return false" hidden><input id=box autocomplete=off><button>Send</button></form></main>
+<script>let to='';function go(n){to=n;who.textContent=n;document.forms[0].hidden=false;log.textContent=n=='Maya Lin'?'Maya: Are you on your way? I am at the cafe on Pine Street.':'';box.placeholder='Message '+n;box.setAttribute('aria-label','Message '+n);save({open:n})}
+const sent=[];function send(){if(!box.value)return;sent.push([to,box.value]);log.append(document.createElement('br'),'You: '+box.value);box.value='';save({sent})}</script>

@@ -1,0 +1,121 @@
+window {background-color: transparent;}
+#panel {background:#1d1f26; border:1px solid #454752; border-radius:20px; color:#f3f4f7; padding:4px 6px;}
+#panel * {font-family:"Inter","DejaVu Sans"; font-size:13px; color:#f3f4f7; text-shadow:none;}
+/* One family: every control has an edge. On adds a fill and a bright edge. */
+#panel button {min-height:26px; min-width:26px; padding:0; margin:0; border:1px solid #555965; border-radius:14px; background:#262932; box-shadow:none;}
+#panel button:hover {background:#383b45; border-color:#8b91a3;}
+#panel button:active {background:#14161c;}
+#panel button:disabled {background:none; border-color:#444650;}
+#panel button:disabled image {opacity:.45;}
+#panel button.active {background:#50332b; border-color:#ff9c73;}
+#panel button.active:hover {background:#68372c;}
+#panel button.active image {color:#ff9c73;}
+#panel button#mic.active {background:#b3264a; border-color:#ff8fa5;}
+#panel button#mic.active image {color:white;}
+#panel button#mic.standby {background:#701c33; border-color:#a8596c;}
+#panel button#mic.standby:hover {background:#8a2340;}
+#panel button#mic.standby image {color:#e3bcc6;}
+#panel #name {font-weight:700; font-size:14px;}
+#panel #status {font-size:11px; color:#c1c5cf;}
+#panel #status.live {color:#7de4b4;}
+#panel #status.busy {color:#ffb596;}
+#panel #status.error {color:#ff7993;}
+#panel #hint {color:#c9cbd3; padding:6px 10px;}
+#panel entry {color:white; background:#12141a; border:1px solid #555965; border-radius:15px; padding:4px 12px; min-height:22px;caret-color:white;}
+#panel button.text-button {padding:0 10px;}
+#panel button#agree {background:#ff7246; border-color:#ff7246; color:#15171c; font-weight:bold; padding:0 12px;}
+#panel #agree label {color:#15171c; font-weight:bold;}
+#panel separator {min-width:1px; background:#444650; margin:5px 3px;}
+#panel #titles {margin:0 2px 0 0;}
+
+#panel button#model {min-height:15px; min-width:0; padding:0 4px; margin:0; border:0; background:none;}
+#panel button#model label {font-size:13px;font-weight:bold;}
+#panel button#model:hover label {color:#ff9c73;}
+#panel #status {padding:0 4px;}
+#panel button#mode {padding:0 10px;}
+#panel button#mode label {font-weight:bold; font-size:12px;}
+#panel button#mode.active label {color:#ffb596;}
+
+#panel button#agents-button {min-width:16px; padding:0 5px;}
+#panel button#agents-button label {font-size:12px; font-weight:bold;}
+#panel button#agents-button.active image, #panel button#agents-button.active label {color:#ff9c73;}
+#panel button#agents-button.waiting {background:#4d4327; border-color:#ffd166;}
+#panel button#agents-button.waiting image, #panel button#agents-button.waiting label {color:#ffd166;}
+
+#panel #agents {border-top:1px solid #444650; margin-top:3px; padding:6px 8px 4px;}
+#panel #agents .title, #panel #details .title {font-weight:bold; font-size:12px; color:#c1c5cf;}
+#panel #agents .row {border-top:1px solid #30333e;}
+#panel #agents button {min-height:0; border-radius:12px;}
+#panel #agents button.head, #panel #agents button.folder {border:0; background:none;}
+#panel #agents button.head:hover, #panel #agents button.folder:hover {background:#383b45;}
+#panel #agents button.head {padding:4px 4px;}
+#panel #agents button.action, #panel #agents button.primary {min-height:26px; padding:0 10px;}
+#panel #agents button.primary, #panel #agents button.primary label {background:#ff7246; border-color:#ff7246; color:#15171c; font-weight:bold;}
+#panel #agents button.primary label {background:none;}
+#panel #agents button.folder {min-height:20px;}
+#panel #agents button.folder label {color:#9cc4ff; font-size:12px;}
+#panel #agents .agent {font-weight:bold;}
+#panel #agents .command {font-family:monospace; font-size:12px;}
+#panel #agents .meta, #panel #agents .activity, #panel #details .meta, #panel #details .activity {font-size:11px;}
+#panel #agents .meta, #panel #details .meta {color:#a9aebb;}
+#panel #agents .activity {color:#d5d8e0;}
+#panel #agents .activity.bad {color:#ff7993;}
+#panel #agents .ask {color:#ffd166;}
+#panel #agents .mark {margin-top:3px; color:#a9aebb;}
+#panel #agents .mark.working, #panel #agents .mark.starting {color:#ff9c73;}
+#panel #agents .mark.waiting {color:#ffd166;}
+#panel #agents .mark.done {color:#7de4b4;}
+#panel #agents .mark.failed {color:#ff7993;}
+#panel #agents .asks {padding:0 4px 6px 28px;}
+#panel #agents .detail {padding:2px 4px 8px 28px;}
+#panel #agents .detail label {font-size:12px;}
+#panel #agents .detail .activity, #panel #agents .detail .todo, #panel #agents .detail .done {color:#9095a3;}
+#panel #agents .detail .doing {color:#ffb596; font-weight:bold;}
+#panel #agents .detail .user {color:#9cc4ff;}
+#panel #agents .detail .result {border-top:1px solid #30333e; padding-top:4px;}
+#panel #agents entry { padding:3px 8px;}
+#panel #agents .usage, #panel #details .usage {border-top:1px solid #444650; padding-top:5px;}
+#panel #agents .usage .provider, #panel #details .usage .provider {font-size:11px; font-weight:bold;}
+#panel #agents .usage .warn, #panel #details .usage .warn {color:#ffd166;}
+#panel #agents .usage .crit, #panel #details .usage .crit {color:#ff7993;}
+#panel #agents progressbar trough, #panel #details progressbar trough {min-height:3px; min-width:20px; border:0; background:#30333e; border-radius:2px;}
+#panel #agents progressbar progress, #panel #details progressbar progress {min-height:3px; border:0; background:#8b91a3; border-radius:2px;}
+#panel #agents progressbar.warn progress, #panel #details progressbar.warn progress {background:#ffd166;}
+#panel #agents progressbar.crit progress, #panel #details progressbar.crit progress {background:#ff5577;}
+#panel button#detail {min-height:0; min-width:0; margin:4px 2px 0; padding:2px 10px; border-color:#3a3d48; background:#14161c;}
+#panel button#detail:hover {background:#30333e;}
+#panel button#detail #detail-text {font-size:11px; color:#c1c5cf;}
+#panel button#detail.told, #panel button#detail.told:hover {background:none; border-color:transparent;}
+#panel button#detail.told #detail-text {font-size:13px; color:#f3f4f7;}
+#panel #details {border-top:1px solid #444650; margin-top:5px; padding:6px 8px 4px;}
+#panel #details label {font-size:11px;}
+#panel #details .key {font-weight:bold; color:#a9aebb;}
+#panel #details .value {color:#d5d8e0;}
+#panel #details .full {border-bottom:1px solid #30333e; padding-bottom:5px;}
+#panel #details .command {font-family:monospace; color:#d5d8e0;}
+
+#panel #agents .row {padding:5px 0;}
+#panel #agents button.head {padding:5px 6px; border-radius:8px;}
+#panel #agents button.dismiss {min-width:26px; min-height:26px; background:transparent; border-color:transparent; border-radius:8px;}
+#panel #agents button.dismiss image {color:#b9bfcd;}
+#panel #agents button.dismiss:hover {background:#383b45; border-color:#535867;}
+#panel #agents button.dismiss:hover image {color:white;}
+#panel #agents .controls {margin-top:3px;}
+#panel #agents button.open-thread {background:none; border-color:transparent; padding:0 5px;}
+#panel #agents button.open-thread label {color:#a9caff; font-weight:bold;}
+#panel #agents button.open-thread:hover {background:#2c3647;}
+#panel #agents button.stop-task {background:#37262d; border-color:#714151; padding:0 14px;}
+#panel #agents button.stop-task label {color:#ffacb9;}
+#panel #agents button.stop-task:hover {background:#54303b;}
+#panel #details .settings {margin:4px 0 2px; padding:6px 0 2px; border-top:1px solid #353843;}
+#panel #details entry {min-height:27px; padding:1px 12px; border-radius:8px;}
+#panel #details #effort button {padding:1px 11px 1px 13px; min-height:27px; border-radius:8px; background:#2a2d36;}
+#panel #details #effort button:hover {background:#343844;}
+#panel #details #effort arrow {margin-left:14px; min-width:12px; color:#c5ccdc;}
+#panel button.utility {background:transparent; border-color:transparent; border-radius:8px; min-width:23px;}
+#panel button.utility image {color:#c0c4d0;}
+#panel button.utility:hover, #panel button.utility.active {background:#353944;}
+#panel button.utility.active image {color:#ffac85;}
+#panel button#close-bar:hover {background:#5b303d;}
+#panel button#close-bar:hover image {color:#ffafbc;}
+#panel button#agents-button {border-radius:8px; padding:0 7px; margin-right:3px;}

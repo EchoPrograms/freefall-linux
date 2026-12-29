@@ -1,0 +1,27 @@
+#!/bin/bash
+# The Link test on the desktop JVM, then a fresh build and checks of the APK.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+sdk=${ANDROID_TOOLS_ROOT:?set ANDROID_TOOLS_ROOT}
+tools=$sdk/tools/android-16
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+src=$here/src/app/freefall/phone
+javac -encoding UTF-8 -d "$tmp" "$src/Json.java" "$src/Link.java" "$src/Gate.java" "$here"/test/*.java
+timeout 40 java -cp "$tmp" app.freefall.phone.LinkTest "$here/test/fake_laptop.py"
+timeout 40 java -cp "$tmp" app.freefall.phone.GateTest
+
+"$here/build.sh" > "$tmp/build.log" 2>&1 || { cat "$tmp/build.log"; fail build; }
+! grep -Ei 'missing|warning|error' "$tmp/build.log" || fail "the build printed warnings"
+apk=$here/build/Freefall.apk
+"$tools/aapt2" dump badging "$apk" > "$tmp/badging"
+for want in "name='app.freefall.phone'" "application-label:'Freefall'" "minSdkVersion:'33'" "targetSdkVersion:'36'"; do
+    grep -qF -- "$want" "$tmp/badging" || fail "badging lacks $want"
+done
+got=$(grep -o "^uses-permission: name='[^']*'" "$tmp/badging" | sed "s/.*\.//; s/'//" | sort | tr '\n' ' ')
+[ "$got" = "FOREGROUND_SERVICE FOREGROUND_SERVICE_MEDIA_PLAYBACK FOREGROUND_SERVICE_MICROPHONE INTERNET MODIFY_AUDIO_SETTINGS POST_NOTIFICATIONS RECORD_AUDIO USE_BIOMETRIC WAKE_LOCK " ] || fail "permissions: $got"
+"$tools/apksigner" verify --verbose "$apk" | grep -E '^Verifies|v2 scheme|v3 scheme'
+"$tools/zipalign" -c -P 16 4 "$apk" || fail alignment
+echo "APK: ok"

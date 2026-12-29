@@ -1,0 +1,5 @@
+<!doctype html><meta charset=utf8><title>Codex</title><script src=state.js></script>
+<style>body{font:16px sans-serif;margin:0;display:flex;flex-direction:column;height:100vh;padding:20px;box-sizing:border-box}#log{flex:1}form{display:flex;gap:8px}textarea{flex:1;padding:10px;font:inherit}</style>
+<h2>Codex: my-site</h2><div id=log><p>Agent: I fixed the header on the start page. What should I do next?</p></div>
+<form onsubmit="send();return false"><textarea id=box aria-label="Prompt the agent" placeholder="Prompt the agent" onkeydown="if(event.key=='Enter'&&!event.shiftKey){event.preventDefault();send()}"></textarea><button>Send</button></form>
+<script>const sent=[];function send(){if(!box.value.trim())return;sent.push(['agent',box.value]);const p=document.createElement('p');p.textContent='You: '+box.value;log.append(p,'Agent: Working on it…');box.value='';save({sent})}</script>

@@ -1,0 +1,97 @@
+# Freefall on the phone
+
+Three programs. The phone is a second microphone, speaker and screen for the one Freefall bar that runs on the laptop.
+
+    Android app  <-- TCP over Tailscale, port 47615 -->  gui/phone.py (daemon, user service)  <-- unix socket -->  gui/remote.py (inside the bar)
+
+- The daemon listens only on the laptop's Tailscale IPv4 address. It checks who connects, pairs, locks and unlocks, takes snapshots, keeps the
+  laptop awake, starts the bar when a phone connects, and passes everything else between the phone and the bar unchanged.
+- The bar listens on `$XDG_RUNTIME_DIR/freefall-guide/phone.sock` (mode 0600). It accepts one connection at a time; a new one replaces the old one.
+
+## Frames (both links, both directions)
+
+    4 bytes  big-endian length of what follows (type + payload), at most 32 MiB. Larger: close the connection.
+    1 byte   type
+    payload
+
+| type | payload |
+|---|---|
+| `J` | one UTF-8 JSON object |
+| `A` | sound, mono s16le. Phone to laptop: 16000 Hz microphone, any size up to 100 ms per frame. Laptop to phone: 24000 Hz speech |
+| `B` | a file: 2 bytes big-endian length of a JSON header, the header, then the bytes of the file |
+
+Unknown JSON fields, `op` and `ev` values are ignored. Every side sends `{"op":"ping"}` / `{"ev":"ping"}` after 15 s without sending anything
+and closes the connection after 45 s without receiving anything.
+
+## Start of a connection
+
+Phone, first frame, within 10 s:
+
+    {"op":"hello","version":1,"device":"Samsung S25","token":"..."}         paired before
+    {"op":"hello","version":1,"device":"Samsung S25","code":"123456","key":"base64 X.509 SubjectPublicKeyInfo"}    pairing
+    {"op":"hello","version":1,"device":"Samsung S25"}                        has no token yet: asks the laptop to show a code
+
+Daemon:
+
+    {"ev":"welcome","laptop":"name","locked":true,"challenge":"base64","token":"only when just paired"}
+    {"ev":"pair"}                         a 6-digit code is now shown on the laptop (or by `phone.py pair`). Send hello with code and key on the same connection
+    {"ev":"denied","reason":"One sentence for the user.","forget":true}     then closes. forget: throw the token away and pair again
+
+Nothing else is accepted or sent before welcome, except that the phone sends pings while the user types the code (the daemon stays silent then). Two things must fit: the Tailscale identity (same user as the laptop, and after pairing the same
+device) and the token. `key` is the public half of an EC P-256 key in the Android Keystore that signs only right after a fingerprint.
+
+## Phone to daemon (never reach the bar)
+
+    {"op":"unlock","signature":"base64"}     SHA256withECDSA (DER) over the UTF-8 bytes "freefall-unlock:" + challenge, as in the last challenge received
+    {"op":"lock"}                            lock now
+    {"op":"snapshot"}                        a picture of the laptop screen now, without the model
+    {"op":"live","on":true}                  the laptop screen from now on, up to 10 pictures a second, until on:false or the end of the connection
+    {"op":"seen"}                            after every live picture, once it is shown. Only two may be unanswered, so a slow network gets fewer
+    {"op":"bye"}                             the user disconnects on purpose: locks at once what the phone had unlocked
+    {"op":"ping"}
+
+## Daemon to phone
+
+    {"ev":"lock","locked":false,"challenge":"base64"}    whenever the lock state changes, and after every failed unlock (a challenge is used once)
+    {"ev":"error","text":"One sentence."}
+    B {"kind":"snapshot","mime":"image/jpeg","name":"Laptop 14:03"}
+    B {"kind":"live","mime":"image/jpeg","name":"Laptop"}      replaces the last one. Not sent while nothing changes or the laptop is locked
+    {"ev":"bar","up":false}    the bar is not there (starting, or closed). {"ev":"bar","up":true} when it is: the bar then sends its whole state, `state` first
+
+## Phone to bar (passed on)
+
+    {"op":"mic","on":true}         A frames follow until on:false. The bar may switch it off too, see state
+    {"op":"say","text":"..."}      typed instead of spoken
+    {"op":"answer","id":"...","yes":true}
+    {"op":"stop"}                  stops the task and the speech, like the stop button
+    {"op":"hush"}                  stops only the speech
+    {"op":"clear"}                 a new conversation, without marks
+    {"op":"sound","on":true}       whether answers are spoken on the phone. On at the start
+    A frames
+
+sound, say and mic may include speechSpeed (integer percent, 75 to 200 in steps of 5, default 100).
+It changes only synthesized phone replies. Include it on the first request in case the bar just started.
+
+mic on:true and say also bring the voice to the phone when it is at the laptop (state: here). Everything else leaves it there.
+
+## Bar to phone (passed on)
+
+    {"ev":"state","status":"Listening","line":"open the report","model":"Codex Terra","name":"Freefall","mic":true,"standby":false,"busy":false,"here":false}
+          after connecting and whenever any of it changes. line: what it does right now, may be "". mic: whether the bar takes microphone sound.
+          When it turns false, the phone stops recording (the user said "mute"). standby: after a while without talk, or when the user says
+          "stop listening", only its name counts. The phone then sends A frames only while there is sound, 0.6 s before to 1.2 s after it.
+          here: the user did not talk or type on the phone last, so it gives no notice of messages. Microphone, speech and marks are there. The phone still gets the words
+    {"ev":"heard","text":"what the user is saying so far","final":false}      final:true: a finished request. Replaces the line that is not final
+    {"ev":"text","text":"the answer so far","done":false}       streams: the whole text each time. done:true: it is complete. The next one is a new message
+    {"ev":"ask","id":"...","text":"Delete the folder?"}         a yes or no question. Voice, typing or buttons can answer it
+    {"ev":"asked","id":"..."}                                   it is answered or gone
+    {"ev":"error","text":"One sentence."}
+    {"ev":"hush"}                  throw away all speech that has not been played yet
+    A frames                       speech, to be played in order
+    B {"kind":"file","mime":"...","name":"notes.md"}            opens in the viewer
+    B {"kind":"stage","mime":"image/webp","part":"back"}        what lies under the marks: a picture of the laptop screen
+    B {"kind":"stage","mime":"image/webp","part":"ink"}         the drawings, marks and placed pictures, transparent elsewhere. Same ratio as back. Replaces the last one
+    {"ev":"stage","back":true,"ink":true}                       which parts are shown now. Both false: the stage is empty and goes away
+
+Files: `text/markdown` comes ready made as `text/html` with the original name. Everything readable comes as `text/plain` (UTF-8), `text/html`
+(no scripts, no network), `image/*` or `application/pdf`. Anything else can only be saved or shared from the viewer.

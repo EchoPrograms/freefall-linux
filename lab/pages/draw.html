@@ -1,0 +1,3 @@
+<!doctype html><meta charset=utf8><title>Sketchpad</title><script src=state.js></script><style>body{margin:0;font:16px sans-serif}canvas{display:block;border-top:1px solid #999;cursor:crosshair}</style>
+<div style="padding:10px">Sketchpad. Drag to draw. <button onclick="x.clearRect(0,0,4000,3000);save({strokes:0})">Clear</button></div><canvas id=c></canvas>
+<script>c.width=innerWidth;c.height=innerHeight-45;const x=c.getContext('2d');x.lineWidth=5;let d=0,s=0;c.onmousedown=e=>{d=1;x.beginPath();x.moveTo(e.offsetX,e.offsetY)};c.onmousemove=e=>{if(d){x.lineTo(e.offsetX,e.offsetY);x.stroke()}};onmouseup=()=>{if(d){d=0;save({strokes:++s})}}</script>

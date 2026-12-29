@@ -1,0 +1,12 @@
+__pycache__/
+.ruff_cache/
+*.apk
+*.p12
+*.pass
+.env
+build/
+lab/results/
+lab/profile/
+lab/host/
+curtain/curtain
+curtain/idle.[ch]

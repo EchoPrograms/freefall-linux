@@ -1,0 +1,118 @@
+"""The model's own command lines, with a pretend crew. No model.
+
+Run: ../squashfs-root/python/bin/python3 -I test_agents.py
+"""
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agents
+import guide
+import native
+from freefall.commands import Rejected, parse_line
+
+GOOD = {
+    'agent start "Snake" "write \\"snake\\" now" model=opus effort=high then="open it"': dict(
+        op="start", name="Snake", task='write "snake" now', model="opus", effort="high", then="open it"),
+    'agent tell Snake game "make it blue"': dict(op="tell", agent="Snake game", text="make it blue"),
+    'agent ask Snake "which file?"': dict(op="ask", agent="Snake", text="which file?"),
+    "agent open all": dict(op="open", agent="all"),
+    'run "ls | wc -l" dir="~/a b"': dict(command="ls | wc -l", dir="~/a b"),
+    'sketch "a cat" 1 2 30 40': dict(subject="a cat", box=[1, 2, 30, 40]),
+}
+BAD = ["run ls", "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"']
+DRAWS = {
+    "Draw a tree.": "a tree",
+    "can you draw me a red car please": "a red car",
+    "draw a cat on my screen": "a cat",
+    "draw an arrow to the save button on the screen": None,
+    "draw a tree in Paint": None,
+    "draw it bigger": None,
+    "open Firefox": None,
+}
+
+
+async def main():
+    for line, args in GOOD.items():
+        assert parse_line(line, width=1000, height=1000).args == args, line
+    for line in BAD:
+        assert isinstance(parse_line(line, width=1000, height=1000), Rejected), line
+    for text, subject in DRAWS.items():
+        assert guide.drawing(text) == subject, text
+    assert guide.drawing("draw a box around it on the screen", local=True)
+
+    asked = []
+
+    async def crew(reader, writer):
+        r = json.loads(await reader.readline())
+        asked.append(r)
+        code = 1 if "bad" in r.get("command", "") else 0
+        reply = dict(ok=False, error="no such agent") if r.get("agent") == "ghost" else dict(
+            ok=True, status="done", output="hi", code=code, agent=dict(name="Snake", label="Opus 5.6", effort="low", dir="/x"))
+        writer.write(json.dumps(dict(reply, n=r["n"])).encode() + b"\n")
+        writer.close()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["FREEFALL_CREW_SOCK"] = tmp + "/crew.sock"
+        server = await asyncio.start_unix_server(crew, tmp + "/crew.sock")
+        said = []
+        c = native.Connection(SimpleNamespace(local=False), None, lambda **e: said.append(e))
+        c.key, c.words, c.heard, c.sketches, c.ink, c.notes, c.steered = 1, "words", "words", [], [], [], []
+        c.answer = c.written = ""
+        c.size, c.over = [1, 1], False
+        b = SimpleNamespace(feedback=[])
+        c.session = SimpleNamespace(planning=b)
+        frame = SimpleNamespace(width=1000, height=500)
+
+        async def do(line):
+            b.feedback.clear()
+            await c.extra(parse_line(line, width=1000, height=500), frame)
+            return b.failed, b.feedback[0]
+
+        failed, told = await do('run "good"')
+        assert not failed and "hi" in told and asked[-1]["approved"]
+        failed, told = await do('run "bad"')
+        assert failed and "exit code 1" in told
+        failed, told = await do('agent stop "ghost"')
+        assert failed and "no such agent" in told
+        await do('agent ask Snake "why?"')
+        assert said[-1]["aside"] == "Hold on, let me ask Snake."
+        await do('agent start "Snake" "make snake" model=opus')
+        assert "model" not in asked[-1]  # Nobody asked for Opus.
+        c.heard = "make snake with opus"
+        await do('agent start "Snake" "make snake" model=opus')
+        assert asked[-1]["model"] == "opus"
+        assert c.notes[-1] == "Snake is under way with Opus 5.6, low effort."
+        # Closing again in a later turn is refused once.
+        posted = []
+
+        async def execute(cmd, *_):
+            posted.append(cmd.raw)
+
+        c.closed, c.last = None, ""
+        c.desktop = SimpleNamespace(title="x", focus={}, execute=execute, acted=0)
+        c.session = SimpleNamespace(planning=b, stopping=False, mode="drive", cmd_id=1, consent=True,
+                                    ring=SimpleNamespace(newest=lambda: frame))
+        for b._turn_no, n in ((1, 1), (1, 2), (2, 2), (2, 3)):
+            try:
+                await c.dispatch(dict(line="press ctrl+w", mode="drive", cmd_id=1))
+            except ValueError as exc:
+                assert str(exc) == native.CLOSED and native.recoverable(native.CLOSED, "drive")
+            assert len(posted) == n
+        c.quiet = True  # Half a sentence must start nothing.
+        try:
+            await do('run "good"')
+            raise AssertionError("ran ahead")
+        except ValueError:
+            pass
+        server.close()
+    print("ok")
+
+
+asyncio.run(main())

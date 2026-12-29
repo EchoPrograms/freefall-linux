@@ -1,0 +1,13 @@
+[Unit]
+Description=Freefall OLED blackout on the normal desktop
+PartOf=graphical-session.target freefall-guide.service
+After=graphical-session.target
+
+[Service]
+Type=notify
+WorkingDirectory=%h/.local/opt/freefall/gui
+ExecStart=/usr/bin/python3 laptop_screen.py watch
+ExecStopPost=/usr/bin/python3 laptop_screen.py restore
+TimeoutStartSec=5s
+TimeoutStopSec=6s
+UMask=0077

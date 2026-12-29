@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf8><title>Event registration</title><script src=state.js></script>
+<style>body{font:17px sans-serif;max-width:640px;margin:40px auto}label{display:block;margin:16px 0 4px}input[type=text],select{width:100%;padding:8px;font-size:16px}button{margin-top:24px;padding:10px 22px}</style>
+<h1>Event registration</h1><form onsubmit="save({submitted:true});return false">
+<label>Full name</label><input type=text name=name><label>Email</label><input type=text name=email>
+<label>Session</label><select name=session><option>Choose…<option>Morning<option>Afternoon<option>Evening</select>
+<label>Meal</label><label><input type=radio name=meal value=meat> Meat</label><label><input type=radio name=meal value=vegetarian> Vegetarian</label><label><input type=radio name=meal value=vegan> Vegan</label>
+<label><input type=checkbox name=news> Send me the newsletter</label><button>Submit registration</button></form>
+<script>document.querySelector('form').addEventListener('input',e=>{const f=new FormData(e.currentTarget);save({...Object.fromEntries(f),news:f.has('news')})})</script>

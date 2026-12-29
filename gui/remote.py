@@ -1,0 +1,470 @@
+"""The phone as a second microphone, speaker and screen of the bar. ../phone/PROTOCOL.md says what goes over the wire.
+
+phone.py, a process of its own, checks who connects and hands the frames over a unix socket. While a phone is there, the
+sound that the bar records and plays goes through pipes to it instead of PipeWire, and its marks are shown there.
+"""
+
+import fcntl
+import io
+import json
+import mimetypes
+import os
+import re
+import socket
+import subprocess as sp
+import threading
+import time
+from contextlib import suppress
+from difflib import SequenceMatcher
+from pathlib import Path
+from queue import Empty, Full, Queue
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib
+
+from lockscreen import locked
+from name import NAME
+
+MOST = 32 << 20  # Bytes in one frame.
+TICK = 0.1
+WIDE = 1600  # Pixels of the picture of the marks.
+GRACE = 60  # Seconds after which a phone that is gone does not come back.
+PACE = 300_000  # Bytes a second for a drawing while it grows: the phone may be on mobile data.
+AHEAD = 0.8  # Seconds of speech that the phone gets before they are due.
+RATE = 24000
+TEXT = {".md": "markdown", ".markdown": "markdown", ".html": "html", ".htm": "html"}
+PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<style>:root{color-scheme:light dark}body{font:16px/1.5 sans-serif;margin:16px;overflow-wrap:break-word}pre,code{font:14px/1.45 monospace}
+pre{overflow-x:auto;padding:10px;border:1px solid #8886;border-radius:4px}table{border-collapse:collapse;display:block;overflow-x:auto}
+td,th{border:1px solid #8886;padding:4px 8px}img{max-width:100%}blockquote{margin-left:0;padding-left:12px;border-left:3px solid #8886}</style>
+"""
+
+
+def frame(kind, data):
+    return (len(data) + 1).to_bytes(4, "big") + kind + data
+
+
+def packed(header, data):
+    head = json.dumps(header).encode()
+    return frame(b"B", len(head).to_bytes(2, "big") + head + data)
+
+
+def viewable(path, name):
+    """A file as the phone's viewer takes it: header and bytes."""
+    data = path.read_bytes()
+    if not Path(name).suffix:
+        name += path.suffix
+    kind = TEXT.get(Path(name).suffix.lower())
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    if kind == "markdown":
+        import markdown
+
+        with suppress(UnicodeDecodeError):
+            body = markdown.markdown(data.decode(), extensions=["fenced_code", "tables", "sane_lists"])
+            return dict(kind="file", mime="text/html", name=name), (PAGE + body).encode()
+    if kind == "html":
+        mime = "text/html"
+    elif not (mime.startswith("image/") or mime == "application/pdf"):
+        with suppress(UnicodeDecodeError):
+            text = data.decode()
+            if "\0" not in text:
+                mime = "text/plain"
+    return dict(kind="file", mime=mime, name=name), data
+
+
+class Remote:
+    def __init__(self, bar, path):
+        self.bar = bar
+        self.link = None  # The connection, while a phone is there.
+        self.path = path
+        self.server = None
+        self.before = None  # What was on the laptop before the phone came.
+        self.leaving = None
+        self.known = None  # The last answer that the phone got.
+        self.over = ""  # The same as it was written on the screen, where it may still be when the phone comes back.
+        self.place = path.with_name("on-phone")  # Is there while they talk on the phone, so a restart of the bar knows.
+        self.here = not self.place.exists()  # They talked or typed at the laptop last, or not at all yet.
+        self.speech_speed = 100
+        self.tts = True  # Whether the phone speaks.
+
+    @property
+    def on(self):
+        """The phone is the microphone, the speaker and the screen."""
+        return self.link is not None and not self.here
+
+    @property
+    def blind(self):
+        """Locked: a screenshot shows nothing, and keys and clicks would go to the lock screen."""
+        return self.on and self.locked
+
+    def listen(self):
+        with suppress(FileNotFoundError):
+            self.path.unlink()
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        before = os.umask(0o177)
+        try:
+            self.server.bind(str(self.path))
+        finally:
+            os.umask(before)
+        self.server.listen(1)
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                link, _ = self.server.accept()
+            except OSError:
+                return
+            GLib.idle_add(self.attach, link)
+
+    def close(self):
+        if self.server:
+            self.server.close()
+            with suppress(OSError):
+                self.path.unlink()
+        self.detach(self.link)
+
+    # The phone comes and goes. All of this runs on the main loop, except read(), write() and play().
+
+    def attach(self, link):
+        self.detach(self.link)
+        bar = self.bar
+        self.link = link
+        self.out = Queue(400)
+        self.sent = {}  # Event -> what the phone was told last.
+        self.text = ""  # The answer that is being written.
+        self.wrote = False  # In this task.
+        self.backed = None
+        self.drawing = False
+        self.drawn, self.painted_at, self.next_paint = None, 0, 0
+        self.locked = locked()
+        self.checked = time.monotonic()
+        self.speech_speed = 100
+        self.tts = True
+        if self.leaving:
+            GLib.source_remove(self.leaving)
+            self.leaving = None
+            self.move()
+        else:
+            if not self.here:
+                self.before = dict(tts=bar.tts, strokes=list(bar.ink.strokes))
+                self.move()
+        for work in (self.read, self.write):
+            threading.Thread(target=work, args=(link, self.out), daemon=True).start()
+        self.sync(link)  # First of all: the phone gives no notice of what follows while they are at the laptop.
+        if self.known is not None and bar.history[-1:] != self.known and not bar.ink.written:
+            self.tell(ev="text", text=bar.history[-1][1], done=True)  # It came while the phone was away.
+            del self.sent["text"]
+        GLib.timeout_add(int(TICK * 1000), self.sync, link)
+
+    def move(self):
+        """Voice and marks go to the phone."""
+        bar = self.bar
+        self.here = False
+        self.place.touch()
+        bar.stop_speech()
+        bar.listening = bar.standby = False
+        bar.stop_voice()
+        bar.accepted, bar.tts = True, self.tts
+        self.backed = self.drawn = None
+        bar.ink.away = True
+        bar.ink.win.queue_draw()
+        bar.refresh()
+
+    def to_phone(self):
+        if self.link and self.here:
+            self.before = dict(tts=self.bar.tts, strokes=list(self.bar.ink.strokes))
+            self.move()
+
+    def to_laptop(self):
+        """They unmuted or typed at the laptop: voice and marks are there again, and the phone only follows."""
+        had = self.on or self.leaving
+        if self.leaving:
+            GLib.source_remove(self.leaving)
+        if had:
+            self.bar.stop_speech()
+            self.bar.mute()
+        self.here = True
+        self.place.unlink(missing_ok=True)
+        if had:
+            self.home()
+
+    def detach(self, link):
+        if link is None or link is not self.link:
+            return False
+        self.link = None
+        with suppress(OSError):
+            link.shutdown(socket.SHUT_RDWR)
+        with suppress(Full):
+            self.out.put_nowait(None)
+        bar = self.bar
+        self.known = bar.history[-1:]
+        if self.here:
+            return False
+        bar.stop_speech()
+        bar.listening = bar.standby = False
+        bar.stop_voice()
+        bar.tts = False  # Nobody is at the laptop yet, and the phone may only have lost the network.
+        bar.refresh()
+        self.leaving = GLib.timeout_add_seconds(GRACE, self.home)
+        return False
+
+    def home(self):
+        self.leaving = None
+        bar = self.bar
+        bar.tts = self.before["tts"]
+        bar.ink.away = False
+        # What was put on the phone would cover the laptop when they are back.
+        bar.ink.strokes = [s for s in bar.ink.strokes if s in self.before["strokes"]]
+        bar.ink.cache = None
+        bar.ink.present()
+        bar.refresh()
+        return False
+
+    def send(self, data, sound=False):
+        if not self.link:
+            return
+        try:
+            self.out.put_nowait(data)
+        except Full:  # The phone does not keep up. Sound may be lost, anything else may not.
+            if not sound:
+                self.detach(self.link)
+
+    def tell(self, **event):
+        """The same thing is not told twice."""
+        if self.sent.get(event["ev"]) != event:
+            self.sent[event["ev"]] = event
+            self.send(frame(b"J", json.dumps(event).encode()))
+
+    def write(self, link, out):
+        try:
+            while True:
+                try:
+                    data = out.get(timeout=15)
+                except Empty:
+                    data = frame(b"J", b'{"ev":"ping"}')
+                if data is None:
+                    break
+                link.sendall(data)
+        except OSError:
+            pass
+        finally:
+            link.close()
+            GLib.idle_add(self.detach, link)
+
+    def read(self, link, _):
+        with suppress(OSError, ValueError, EOFError), link.makefile("rb") as pipe:
+            while head := pipe.read(4):
+                size = int.from_bytes(head, "big")
+                if len(head) < 4 or not 0 < size <= MOST:
+                    break
+                data = pipe.read(size)
+                if len(data) < size:
+                    break
+                if data[:1] == b"A":
+                    reader = self.bar.reader
+                    if self.link is link and reader and reader.stdin:
+                        with suppress(OSError, ValueError):  # Muted at this moment.
+                            reader.stdin.write(data[1:])
+                            reader.stdin.flush()
+                elif data[:1] == b"J" and isinstance(event := json.loads(data[1:]), dict):
+                    GLib.idle_add(self.handle, link, event)
+        GLib.idle_add(self.detach, link)
+
+    def handle(self, link, r):
+        if link is not self.link:
+            return False
+        bar, op, on = self.bar, r.get("op"), r.get("on") is True
+        if op in ("sound", "say", "mic"):
+            speed = r.get("speechSpeed")
+            if isinstance(speed, int) and speed in range(75, 201, 5):
+                self.speech_speed = speed
+        if op == "mic" and on:
+            self.to_phone()
+            if not bar.listening:
+                bar.authorize("")
+        elif op == "mic":
+            if not self.here and bar.listening:
+                bar.mute()
+        elif op == "say" and isinstance(r.get("text"), str) and (text := r["text"].strip()[:4000]):
+            self.to_phone()
+            self.heard(text, True)
+            if bar.confirmation:
+                bar.fresh = True
+                bar.answer_question(dict(text=text))
+            else:
+                bar.accepted = True
+                bar.ask(text)
+        elif op == "answer" and bar.confirmation and r.get("id") == self.question():
+            bar.notice_action(bar.accept if r.get("yes") is True else bar.cancel)
+        elif op == "stop":
+            bar.cancel_turn()
+        elif op == "hush":
+            bar.stop_speech()
+        elif op == "clear":
+            bar.clear()
+        elif op == "sound":
+            self.tts = on
+            if not self.here and on != bar.tts:
+                bar.speak_toggle()
+        bar.active = time.monotonic()
+        bar.refresh()
+        return False
+
+    # What the bar shows, told to the phone when it changes.
+
+    def question(self):
+        return str(self.bar.confirmation)
+
+    def heard(self, text, final):
+        if self.link:
+            self.sent.pop("heard", None)  # The same words may well be said twice.
+            self.tell(ev="heard", text=text, final=final)
+
+    def error(self, text):
+        if self.link:
+            self.sent.pop("error", None)
+            self.tell(ev="error", text=text[:600])
+
+    def ended(self, summary):
+        """At the laptop one sees that it is done. From afar it has to be said, unless an answer does."""
+        if self.link:
+            if summary and not self.wrote and self.bar.ink.written in ("", self.over):
+                self.sent.pop("text", None)
+                self.tell(ev="text", text=summary, done=True)
+            self.wrote = False
+
+    def sync(self, link):
+        if link is not self.link:
+            return False
+        bar, now = self.bar, time.monotonic()
+        if now - self.checked > 1:
+            self.checked = now
+            self.locked = locked()
+        busy = bool(bar.pending or bar.acting or bar.speech)
+        self.tell(ev="state", here=self.here, status="On the computer" if self.here else bar.status.get_text(), line=bar.line.get_child().get_text() if bar.line.get_visible() else "",
+                  model=bar.model.get_label().rstrip(" ⇄"), name=NAME, mic=self.on and bar.listening, standby=self.on and bar.standby, busy=busy)
+        written = bar.ink.written
+        if written and written != self.text and written != self.over:
+            start = self.text[:80]
+            # Only alike: the whole answer has tidier quotes than its pieces.
+            if start and SequenceMatcher(None, start, written[: len(start)]).ratio() < 0.7:
+                self.tell(ev="text", text=self.text, done=True)
+            self.text = written
+        if self.text:
+            self.wrote = self.wrote or bar.pending
+            done = not written or not bar.pending
+            self.tell(ev="text", text=self.text, done=done)
+            if done:  # It may stay on the screen while the next task runs.
+                self.over, self.text = self.text, ""
+        elif not written:  # Gone, so the next one is new, even with the same words.
+            self.over = ""
+            self.sent.pop("text", None)
+        asked = self.sent.get("ask")
+        if asked and (not bar.confirmation or asked["id"] != self.question()):
+            del self.sent["ask"]
+            self.sent.pop("asked", None)
+            self.tell(ev="asked", id=asked["id"])
+        if bar.confirmation:
+            self.tell(ev="ask", id=self.question(), text=bar.summary)
+        self.stage(now)
+        return True
+
+    def stage(self, now):
+        if self.here:
+            self.tell(ev="stage", back=False, ink=False)
+            return
+        strokes, width = self.bar.ink.strokes, self.bar.ink.win.get_allocated_width()
+        on_screen = [s for s in strokes if "at" not in s.opts and s.mark[0] != "image"]
+        if not on_screen:
+            self.backed = None
+        elif self.backed != (what := tuple(map(id, on_screen))) and not self.drawing and not self.locked:
+            self.backed = what
+            self.drawing = True
+            threading.Thread(target=self.photograph, args=(self.link,), daemon=True).start()
+        look = [(id(s), id(s.mark)) for s in strokes]
+        if strokes and width > 1 and not self.drawing and now >= self.next_paint and (look != self.drawn or any(s.end > self.painted_at for s in strokes)):
+            self.drawn, self.painted_at, self.drawing = look, now, True
+            layer = self.bar.ink.layer(WIDE / width, now)
+            threading.Thread(target=self.paint, args=(self.link, layer), daemon=True).start()
+        if not strokes:
+            self.drawn = None
+        self.tell(ev="stage", back=bool(on_screen), ink=bool(strokes))
+
+    def photograph(self, link):
+        from PIL import Image
+
+        try:
+            data = sp.run(["grim", "-o", self.bar.output, "-t", "jpeg", "-"], capture_output=True, timeout=5, check=True).stdout
+            image = Image.open(io.BytesIO(data))
+            image.thumbnail((WIDE, WIDE))
+            self.deliver(link, "back", image, quality=80)
+        except (OSError, sp.SubprocessError):
+            GLib.idle_add(self.painted, link)
+
+    def paint(self, link, layer):
+        from PIL import Image
+
+        size = layer.get_width(), layer.get_height()
+        image = Image.frombuffer("RGBa", size, bytes(layer.get_data()), "raw", "BGRa", layer.get_stride(), 1).convert("RGBA")
+        self.deliver(link, "ink", image, quality=80, alpha_quality=90, method=0)
+
+    def deliver(self, link, part, image, **how):
+        out = io.BytesIO()
+        image.save(out, "WEBP", **how)
+        data = packed(dict(kind="stage", mime="image/webp", part=part), out.getvalue())
+        GLib.idle_add(self.painted, link, data)
+
+    def painted(self, link, data=None):
+        if link is self.link:
+            self.drawing = False
+            if data:
+                self.next_paint = time.monotonic() + len(data) / PACE
+                self.send(data)
+        return False
+
+    def show(self, path, name):
+        """A file that the model wants on the phone."""
+        link = self.link
+
+        def work():
+            try:
+                data = packed(*viewable(Path(path), name))
+            except OSError as exc:
+                data = frame(b"J", json.dumps(dict(ev="error", text=f"{name} could not be read: {exc.strerror}.")).encode())
+            if Path(path).parent.name == "pictures" and "freefall-guide" in path:  # Only the hand-over copy.
+                with suppress(OSError):
+                    os.unlink(path)
+            GLib.idle_add(lambda: self.link is link and self.send(data) and False)
+
+        if link:
+            threading.Thread(target=work, daemon=True).start()
+
+    # Sound. The bar's own code writes into pipes and stops processes, so that is what it gets here too.
+
+    def microphone(self, target):
+        return sp.Popen(["cat"], stdin=sp.PIPE, stdout=target, stderr=sp.DEVNULL, start_new_session=True)
+
+    def speaker(self):
+        """Stands in for paplay: takes 24 kHz samples and lasts as long as the speech does."""
+        # Not cat: that makes its output pipe large again, and then ends long before the speech does.
+        p = sp.Popen(["dd", "bs=4800", "status=none"], stdin=sp.PIPE, stdout=sp.PIPE, start_new_session=True, pipesize=1 << 20)
+        fcntl.fcntl(p.stdout, fcntl.F_SETPIPE_SZ, 4096)
+        threading.Thread(target=self.play, args=(p, self.link), daemon=True).start()
+        return p
+
+    def play(self, p, link):
+        due = 0  # When what was sent so far has been heard.
+        while data := os.read(p.stdout.fileno(), RATE // 10 * 2):  # Python's own buffer would take seconds of it at once.
+            if (p.poll() or 0) < 0:
+                break
+            now = time.monotonic()
+            due = max(due, now) + len(data) / 2 / RATE
+            if self.link is link:
+                self.send(frame(b"A", data), sound=True)
+            time.sleep(max(0, due - now - AHEAD))
+        if p.wait() < 0 and self.link is link:  # Stopped in the middle.
+            self.send(frame(b"J", b'{"ev":"hush"}'))

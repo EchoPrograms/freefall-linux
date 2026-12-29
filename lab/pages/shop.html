@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf8><title>Mug Shop</title><script src=state.js></script>
+<style>body{font:16px sans-serif;margin:0}header{display:flex;justify-content:space-between;padding:14px 30px;background:#234;color:#fff}main{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;padding:24px}.p{border:1px solid #ccc;border-radius:8px;padding:14px}.c{height:110px;border-radius:6px}
+#ck{position:fixed;inset:0;background:#0008;display:grid;place-items:center}#ck div{background:#fff;padding:30px;border-radius:10px;max-width:420px}</style>
+<header><b>Mug Shop</b><span id=n>Cart: 0</span></header><main></main>
+<div id=ck><div><h3>We value your privacy</h3><p>We use cookies to improve your experience.</p><button onclick="ck.remove();save({cookies:'all'})">Accept all</button> <button onclick="ck.remove();save({cookies:'necessary'})">Only necessary</button></div></div>
+<script>const P=[['Red Classic','#c33',12],['Blue Tall','#36c',15],['Green Mini','#3a5',7],['Blue Classic','#48e',11],['Black Travel','#222',22],['Blue Mini','#59f',9],['White Tall','#eee',13],['Red Mini','#d55',8]];const cart=[];
+document.querySelector('main').innerHTML=P.map((p,i)=>`<div class=p><div class=c style="background:${p[1]}"></div><h3>${p[0]}</h3><p>$${p[2]}.00</p><button onclick="add(${i})">Add to cart</button> <button hidden id=r${i} onclick="drop(${i})">Remove</button></div>`).join('');
+function add(i){cart.push(P[i][0]);show()}function drop(i){cart.splice(cart.indexOf(P[i][0]),1);show()}
+function show(){n.textContent='Cart: '+cart.length;P.forEach((p,i)=>document.getElementById('r'+i).hidden=!cart.includes(p[0]));save({cart})}</script>

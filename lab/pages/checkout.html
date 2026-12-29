@@ -1,0 +1,6 @@
+<!doctype html><meta charset=utf8><title>Checkout - Mug Shop</title><script src=state.js></script>
+<style>body{font:17px sans-serif;max-width:640px;margin:40px auto}button{padding:12px 24px;font-size:16px;margin-right:10px}table{width:100%;margin:20px 0}td{padding:8px;border-bottom:1px solid #ddd}</style>
+<h1>Checkout</h1><table><tr><td>Blue Mini mug<td>$9.00<tr><td>Delivery<td>$4.00<tr><td><b>Total</b><td><b>$13.00</b></table>
+<p>Ship to: Sam Park, 12 Hill Road<br>Pay with: Visa ending 4242</p>
+<label><input type=checkbox onchange="save({wrap:this.checked})"> Gift wrap (free)</label><br><br>
+<button onclick="save({ordered:true});document.body.innerHTML='<h1>Thank you! Order placed.</h1>'">Place order</button><button onclick="save({back:true})">Back to shop</button>

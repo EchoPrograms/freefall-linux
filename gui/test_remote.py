@@ -1,0 +1,371 @@
+"""The bar with a phone on its socket, against a fake worker, voice and recogniser. Needs a Wayland session (the lab). No sound.
+
+Run: GDK_BACKEND=wayland /usr/bin/python3 test_remote.py
+"""
+
+import io
+import json
+import os
+import socket
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+tmp = Path(tempfile.mkdtemp())
+os.environ["FREEFALL_CREW_SOCK"] = str(tmp / "crew.sock")
+
+import app
+import remote
+from overlay import Gtk, cairo
+from PIL import Image
+
+LISTEN = "import signal, sys\nfor s in (signal.SIGUSR1, signal.SIGUSR2): signal.signal(s, signal.SIG_IGN)\nfor data in iter(lambda: sys.stdin.buffer.read1(4096), b''):\n  open(sys.argv[1], 'ab').write(data)"
+SPEAK = "import sys\nfor line in sys.stdin.buffer:\n  sys.stdout.buffer.write((192000).to_bytes(4, 'little') + b'\\1\\2' * 96000); sys.stdout.buffer.flush()"
+
+
+class Worker:
+    pid = 0
+
+    def __init__(self):
+        self.stdin = io.BytesIO()
+
+    def poll(self):
+        return None
+
+
+started, launch = [], app.launch
+at_laptop = []
+app.until_source = lambda old: None
+
+
+def fake(cmd, log=None, **how):
+    cmd = [str(c) for c in cmd]
+    started.append(cmd)
+    if "listen.py" in cmd[1]:
+        return sp.Popen([sys.executable, "-c", LISTEN, str(tmp / "mic")], start_new_session=True, stdin=sp.PIPE, stdout=sp.PIPE)
+    if "speak.py" in cmd[1]:
+        return sp.Popen([sys.executable, "-c", SPEAK], start_new_session=True, stdin=sp.PIPE, stdout=sp.PIPE)
+    if "guide.py" in " ".join(cmd):
+        p = Worker()
+        p.stdout, p.wait = iter(()), lambda: time.sleep(100)
+        return p
+    if at_laptop and cmd[0] in ("pw-cli", "parec", "paplay"):
+        return sp.Popen(["sleep", "100"], start_new_session=True, stdin=sp.PIPE if cmd[0] == "paplay" else None)
+    raise AssertionError(cmd)  # Nothing else may be started: no microphone and no loudspeaker of the laptop.
+
+
+app.launch = fake
+app.STATE, app.PREFERENCE, app.VOICE_PREFERENCE, app.FAST = tmp, tmp / "model", tmp / "voice", tmp / "fast"
+remote.GRACE = 1
+lock = [False]
+remote.locked = lambda: lock[0]
+g = app.init()
+
+
+def idle(seconds=0.05, until=None):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not (until and until()):
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        time.sleep(0.005)
+    assert not until or until(), "too late"
+
+
+class Phone:
+    def __init__(self):
+        self.link = socket.socket(socket.AF_UNIX)
+        self.link.connect(str(tmp / "phone.sock"))
+        self.events, self.sound, self.files, self.gone = [], b"", [], False
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        pipe = self.link.makefile("rb")
+        while head := pipe.read(4):
+            data = pipe.read(int.from_bytes(head, "big"))
+            if data[:1] == b"J":
+                self.events.append(json.loads(data[1:]))
+            elif data[:1] == b"A":
+                self.sound += data[1:]
+            else:
+                size = 3 + int.from_bytes(data[1:3], "big")
+                self.files.append((json.loads(data[3:size]), data[size:]))
+        self.gone = True
+
+    def say(self, **data):
+        self.link.sendall(remote.frame(b"J", json.dumps(data).encode()))
+
+    def last(self, ev):
+        return next((e for e in reversed(self.events) if e["ev"] == ev), {})
+
+    def file(self, part):
+        return next((d for h, d in reversed(self.files) if h.get("part") == part), None)
+
+
+def sent(*ops):
+    out = [json.loads(line) for line in g.worker.stdin.getvalue().splitlines()]
+    g.worker.stdin = io.BytesIO()
+    return [m for m in out if m["op"] in ops]
+
+
+def worker(**ev):
+    g.response(g.worker, {"id": g.epoch, **ev})
+
+
+assert stat.S_IMODE((tmp / "phone.sock").stat().st_mode) == 0o600
+g.warming = False
+g.ink.show(dict(id=0, ink=[["box", [10, 10, 50, 50], ""]], size=[100, 100]))  # Was on the laptop before.
+idle(0.2)
+
+# It comes, and is told the state once.
+p = Phone()
+idle(2, lambda: p.last("state"))
+state = p.last("state")
+assert state["name"] == "Freefall" and state["mic"] is False and state["busy"] is False and state["model"] == "Codex Terra", state
+assert state["here"] and not g.ink.away  # Being connected is not using it: no messages pop up there.
+idle(0.5)
+assert len([e for e in p.events if e["ev"] == "state"]) < 3, p.events
+
+# Typed. The worker knows where the user is.
+p.say(op="say", text="Show me my notes")
+idle(2, lambda: g.pending)
+idle(0.2)
+ask = sent("ask")[0]
+assert ask["question"] == "Show me my notes" and ask["phone"] == "open" and ask["image"] and ask["drive_consent"], ask
+assert p.last("heard") == dict(ev="heard", text="Show me my notes", final=True)
+assert g.ink.away and g.accepted and not p.last("state")["here"] and (tmp / "on-phone").exists()
+
+# An answer grows, is spoken over there, and nothing plays here.
+worker(preview="Here", written="Here’s", ink=[], size=[1, 1])
+idle(0.25)
+assert p.last("text") == dict(ev="text", text="Here’s", done=False), p.events[-4:]
+worker(preview="Here", written="Here's w", ink=[], size=[1, 1])
+idle(0.25)
+assert not any(e["ev"] == "text" and e["done"] for e in p.events), p.events[-4:]
+worker(preview="Here", written="Here they", ink=[], size=[1, 1])
+idle(0.25)
+assert p.last("text") == dict(ev="text", text="Here they", done=False), p.events[-4:]
+(tmp / "notes.md").write_text("# Title\n\n- one <script>alert(1)</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")
+worker(done=True, answer="Here they are.", written="Here they are.", ink=[], size=[1, 1], show=[str(tmp / "notes.md"), "notes.md"])
+idle(3, lambda: p.files and len(p.sound) > 20000)
+idle(0.2)
+assert p.last("text") == dict(ev="text", text="Here they are.", done=True)
+head, data = p.files[-1]
+assert head == dict(kind="file", mime="text/html", name="notes.md") and b"<h1>Title</h1>" in data and b"<table>" in data and b"default-src 'none'" in data
+assert g.speech and len(p.sound) < 48000 * 2, len(p.sound)  # Paced like real speech, so a stop is one.
+p.say(op="hush")
+idle(1, lambda: p.last("hush"))
+assert not (g.speech and g.speech.poll() is None)
+
+# Its microphone.
+p.say(op="mic", on=True)
+idle(2, lambda: g.voice)
+g.event(g.voice, {"ready": True})
+idle(2, lambda: g.reader)
+idle(0.2)
+assert p.last("state")["mic"] is True and not g.echo
+p.link.sendall(remote.frame(b"A", b"\x05\x06" * 640))
+idle(2, lambda: (tmp / "mic").exists() and (tmp / "mic").read_bytes().startswith(b"\x05\x06" * 640))
+g.event(g.voice, {"heard": "delete the"})
+idle(0.2)
+assert p.last("heard") == dict(ev="heard", text="delete the", final=False)
+
+# A question, answered by a button. An answer to another one counts for nothing.
+g.event(g.voice, {"text": "Delete the folder"})
+idle(0.2)
+sent("ask")
+worker(confirm=dict(confirm_id="c1", summary="Delete the folder?"))
+idle(0.3)
+assert p.last("ask") == dict(ev="ask", id="c1", text="Delete the folder?")
+p.say(op="answer", id="c0", yes=True)
+idle(0.2)
+assert g.confirmation and not sent("confirm")
+p.say(op="answer", id="c1", yes=True)
+idle(1, lambda: not g.confirmation)
+idle(0.2)
+assert sent("confirm")[0]["approved"] is True and p.last("asked")["id"] == "c1"
+g.rest()  # As at the laptop: it waits for its name, and what else it hears is nobody's business.
+idle(0.2)
+assert p.last("state")["mic"] is True and p.last("state")["standby"] is True and g.reader
+told = len(p.events)
+g.event(g.voice, {"text": "I will call the dentist tomorrow"})
+g.event(g.voice, {"text": "Freefall, what is next"})
+idle(0.2)
+assert not [e for e in p.events[told:] if e["ev"] == "heard"] and sent("called")[-1]["asleep"] is True
+g.judged(g.judgements, "listen")
+idle(0.2)
+assert p.last("state")["standby"] is False
+p.say(op="mic", on=False)
+idle(1, lambda: not g.listening)
+idle(0.2)
+assert p.last("state")["mic"] is False
+worker(done=True, answer="Done.", written="", ink=[], size=[1, 1])
+idle(0.2)
+assert p.last("text") == dict(ev="text", text="Done.", done=True)  # Nothing was written, so this says that it is over.
+
+# Marks on the screen lie on a picture of it. A placed picture does not need one.
+p.say(op="clear")
+idle(1, lambda: not g.ink.strokes)
+idle(0.2)
+assert p.last("stage") == dict(ev="stage", back=False, ink=False)
+p.files.clear()
+p.say(op="say", text="Pin the red one")
+idle(1, lambda: g.pending)
+image = cairo.ImageSurface(cairo.FORMAT_RGB24, 40, 20)
+c = cairo.Context(image)
+c.set_source_rgb(1, 0, 0)
+c.paint()
+image.write_to_png(str(tmp / "red.png"))
+worker(ink=[["image", [50, 0, 50, 0], "", dict(path=str(tmp / "red.png"), subject="red")]], size=[100, 62], answer="", written="")
+idle(3, lambda: p.file("ink"))
+idle(0.5)
+layer = Image.open(io.BytesIO(p.file("ink")))
+assert layer.mode == "RGBA" and layer.width == remote.WIDE, layer
+red, clear = layer.getpixel((layer.width * 3 // 4, 100)), layer.getpixel((layer.width // 4, 100))
+assert red[0] > 230 and red[2] < 30 and red[3] > 240 and clear[3] == 0, (red, clear)
+assert not p.file("back") and p.last("stage") == dict(ev="stage", back=False, ink=True)
+worker(ink=[["image", [50, 0, 50, 0], "", dict(path=str(tmp / "red.png"), subject="red")], ["box", [10, 10, 30, 30], "here"]],
+       size=[100, 62], answer="", written="", done=True)
+idle(5, lambda: p.file("back"))
+idle(0.8)
+back, layer = (Image.open(io.BytesIO(p.file(part))) for part in ("back", "ink"))
+assert abs(back.width / back.height - layer.width / layer.height) < 0.02, (back.size, layer.size)
+if out := os.environ.get("REMOTE_OUT"):
+    back.convert("RGBA").save(f"{out}/back.png")
+    layer.save(f"{out}/ink.png")
+sp.run(["grim", str(tmp / "here.png")], check=True)
+here = Image.open(tmp / "here.png").convert("RGB")
+assert here.getpixel((here.width * 3 // 4, 100)) != (255, 0, 0)  # Not on the laptop as well.
+
+# Locked: no picture of the screen and no hands on it.
+lock[0] = True
+idle(1.3)
+sent("ask")
+p.say(op="say", text="Close the window")
+idle(1, lambda: g.pending)
+idle(0.2)
+ask = sent("ask")[0]
+assert ask["phone"] == "locked" and not ask["image"] and not ask["drive_consent"] and not g.acting
+worker(done=True, answer="Unlock it first.", written="Unlock it first.", ink=[], size=[1, 1])
+lock[0] = False
+
+# An error has its reason.
+g.report_error("No internet.")
+idle(0.3)
+assert p.last("error")["text"] == "No internet."
+
+# The network drops while a task goes on: its answer is there when the phone is back, and its marks as well.
+g.ink.hide_text()
+p.say(op="say", text="What is new?")
+idle(1, lambda: g.pending)
+idle(0.2)
+strokes = len(g.ink.strokes)
+p.link.shutdown(socket.SHUT_RDWR)
+idle(1, lambda: not g.remote.on)
+said = len(started)
+worker(done=True, answer="Nothing.", written="Nothing.", ink=[], size=[1, 1])
+idle(0.2)
+g.ink.hide_text()
+assert len(started) == said  # Silent at the laptop.
+p = Phone()
+idle(2, lambda: p.last("text"))
+assert p.last("text")["text"] == "Nothing." and len(g.ink.strokes) == strokes >= 2 and g.ink.away
+
+# They come back to the laptop and unmute there: its own microphone, its own marks. The phone follows.
+p.say(op="mic", on=True)
+idle(2, lambda: g.voice)
+g.event(g.voice, {"ready": True})
+idle(2, lambda: g.reader)
+idle(0.2)
+assert p.last("state")["mic"] is True and not p.last("state")["here"]
+at_laptop.append(1)
+count = len(started)
+g.mic.clicked()
+idle(2, lambda: g.reader)
+idle(0.3)
+assert [c[0] for c in started[count:]] == ["pw-cli", "parec"] and g.listening and not g.ink.away and not g.remote.on, started[count:]
+state = p.last("state")
+assert state["here"] and not state["mic"] and state["status"] == "On the computer", state
+p.say(op="mic", on=False)  # The phone switches its own off, and what was still under way counts for nothing.
+p.link.sendall(remote.frame(b"A", b"\x07\x08" * 640))
+idle(0.3)
+assert g.listening and g.reader and b"\x07\x08\x07\x08" not in (tmp / "mic").read_bytes()
+g.event(g.voice, {"text": "What is new here"})
+idle(0.3)
+assert sent("ask")[-1]["phone"] == "" and p.last("heard")["text"] == "What is new here"
+worker(done=True, answer="All of it.", written="All of it.", ink=[], size=[1, 1])
+idle(0.3)
+assert p.last("text")["text"] == "All of it."
+g.stop_speech()
+
+# The phone loses the network and comes back by itself: the laptop goes on listening.
+p.link.shutdown(socket.SHUT_RDWR)
+idle(1, lambda: not g.remote.link)
+assert g.listening and g.reader and g.tts
+p = Phone()
+idle(2, lambda: p.last("state"))
+idle(0.3)
+assert g.ink.written and not p.last("text"), p.events  # It has that answer already.
+p.link.shutdown(socket.SHUT_RDWR)
+idle(1, lambda: not g.remote.link)
+g.ink.hide_text()
+g.history.append(("assistant", "Said at the laptop."))
+p = Phone()
+idle(2, lambda: p.last("text"))
+idle(0.2)
+assert p.events[0]["ev"] == "state" and p.events[0]["here"] and p.last("text")["text"] == "Said at the laptop."
+assert g.listening and g.reader and not g.remote.on and p.last("state")["here"]
+
+# Until they talk on the phone.
+at_laptop.clear()
+p.say(op="mic", on=True)
+idle(2, lambda: g.remote.on and g.voice)
+g.event(g.voice, {"ready": True})
+idle(2, lambda: g.reader)
+idle(0.2)
+assert p.last("state")["mic"] is True and not p.last("state")["here"] and g.ink.away and not g.echo
+at_laptop.append(1)
+g.entry.set_text("Typed at the laptop")
+g.submit()
+idle(0.3)
+assert g.remote.here and not g.listening and sent("ask")[-1]["phone"] == ""
+worker(done=True, answer="", written="", ink=[], size=[1, 1])
+at_laptop.clear()
+
+# Gone for longer than the bar waits. It is still the phone's, until they type at the laptop.
+p.say(op="say", text="On the phone again")
+idle(1, lambda: g.remote.on)
+p.link.shutdown(socket.SHUT_RDWR)
+idle(3, lambda: not g.remote.link and not g.remote.leaving)
+p = Phone()
+idle(2, lambda: p.last("state"))
+assert not p.last("state")["here"] and remote.Remote(g, tmp / "phone.sock").here is False
+p.link.shutdown(socket.SHUT_RDWR)
+idle(3, lambda: not g.remote.link and not g.remote.leaving)
+at_laptop.append(1)
+g.entry.set_text("Typed while no phone is there")
+g.submit()
+idle(0.2)
+worker(done=True, answer="", written="", ink=[], size=[1, 1])
+p = Phone()
+idle(2, lambda: p.last("state"))
+assert p.last("state")["here"] and not (tmp / "on-phone").exists()
+at_laptop.clear()
+
+# A second phone takes over.
+q = Phone()
+idle(2, lambda: q.last("state") and p.gone)
+
+# Nonsense ends the connection and nothing else.
+q.link.sendall((remote.MOST + 2).to_bytes(4, "big"))
+idle(2, lambda: q.gone and not g.remote.on)
+
+# Gone for good: the laptop is as it was, without what was put on the phone.
+idle(4, lambda: not g.ink.away)
+assert g.tts and not g.listening and not g.ink.strokes, g.ink.strokes  # "clear" took the old box too.
+g.quit()
+assert not (tmp / "phone.sock").exists()
+print("ok")

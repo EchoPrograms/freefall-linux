@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf8><title>Pixel Studio</title><script src=state.js></script><style>body{margin:0;background:#15171c;overflow:hidden}</style><canvas id=c></canvas>
+<script>// An app that tells nothing about its controls: everything is only painted.
+const B=[['Preview',1180,40],['Commit changes',1300,40],['Discard all',1470,40],['Export as PDF',1180,90],['Settings',1330,90],['Sync now',1440,90],['Archive',1550,90]];
+const x=c.getContext('2d'),hits=[];c.width=innerWidth;c.height=innerHeight;
+function draw(){x.fillStyle='#15171c';x.fillRect(0,0,c.width,c.height);x.font='14px sans-serif';x.fillStyle='#c9cbd3';
+['Pixel Studio','Branch: harvest-moon','3 files changed','Last sync failed at 09:42 because the disk was full',hits.length?'Done: '+hits.at(-1):''].forEach((t,i)=>x.fillText(t,40,60+i*34));
+for(const b of B){b[3]=x.measureText(b[0]).width+24;x.fillStyle='#2b2f3a';x.fillRect(b[1],b[2],b[3],30);x.fillStyle='#eee';x.fillText(b[0],b[1]+12,b[2]+20)}}
+draw();c.onclick=e=>{const b=B.find(b=>e.offsetX>=b[1]&&e.offsetX<=b[1]+b[3]&&e.offsetY>=b[2]&&e.offsetY<=b[2]+30);hits.push(b?b[0]:'nothing');draw();save({hits})}</script>
