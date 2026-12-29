@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Menu actions and Waybar: toggle and cancel act, no argument prints the state as JSON. See README.md here.
 set -eu
 unit=freefall-guide.service
 case ${1:-status} in

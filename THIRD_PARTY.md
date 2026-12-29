@@ -1,0 +1,26 @@
+# Third-party parts
+
+This repository holds none of these binaries or models. `install.sh` and `phone/android/sdk.sh` download them from their
+publishers, and their licences apply to you.
+
+| Part | Version | Licence | Source |
+| --- | --- | --- | --- |
+| Freefall (base: package and Python 3.12) | 0.3.2 | MIT | https://github.com/walidboulanouar/freefall |
+| freefall-wayland input helper, by Ivan Malison | 0.18.1 | MIT | https://github.com/colonelpanic8/freefall |
+| Silero VAD (GGUF) | 6.2 | MIT | https://huggingface.co/handy-computer/silero-vad-v6.2-gguf |
+| Parakeet unified en 0.6b (GGUF, Q8_0) | revision 843b1b1 | NVIDIA Open Model License | https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf |
+| Kokoro 82M model and voices | model files 1.0 | Apache-2.0 | https://github.com/thewh1teagle/kokoro-onnx |
+| kokoro-onnx | 0.7.0 | MIT | https://github.com/thewh1teagle/kokoro-onnx |
+| transcribe-cpp, transcribe-cpp-native | 0.6.0 | MIT | https://pypi.org/project/transcribe-cpp/ |
+| ONNX Runtime | 1.32.0 | MIT | https://github.com/microsoft/onnxruntime |
+| NumPy | 2.5.5 | BSD-3-Clause and others | https://numpy.org |
+| phonemizer | 3.6.0 | GPL-3.0-or-later | https://pypi.org/project/phonemizer/ |
+| espeakng-loader (carries eSpeak NG) | 0.2.4 | eSpeak NG is GPL-3.0-or-later | https://pypi.org/project/espeakng-loader/ |
+| Other Python packages: attrs, cloudpickle, dlinfo, flatbuffers, joblib, packaging, protobuf, typing_extensions | pinned in `install.sh` | MIT, BSD, Apache-2.0 or PSF | https://pypi.org |
+| Android SDK platform 36 and build tools 36 (only to build the app) | r02, r36 | Android SDK License | https://developer.android.com/studio/terms |
+| aioamazondevices (only if you set up Alexa) | 18.6.0 | Apache-2.0 | https://pypi.org/project/aioamazondevices/ |
+
+The extracted Freefall AppImage carries further Python packages with their own licences. System packages (GTK,
+gtk-layer-shell, grim, wtype, PipeWire, Tesseract and others) come from your distribution.
+
+The MIT licence in [LICENSE](LICENSE) covers the code in this repository.

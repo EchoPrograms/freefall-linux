@@ -2,7 +2,8 @@
 # The Link test on the desktop JVM, then a fresh build and checks of the APK.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-sdk=${ANDROID_TOOLS_ROOT:?set ANDROID_TOOLS_ROOT}
+sdk=${ANDROID_TOOLS_ROOT:-${FREEFALL_CACHE:-$HOME/.cache/freefall-linux}/android}
+[ -e "$sdk/platform/android-36/android.jar" ] || { echo "no Android SDK in $sdk: run $here/sdk.sh" >&2; exit 1; }
 tools=$sdk/tools/android-16
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

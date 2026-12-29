@@ -5,7 +5,8 @@ VERSION_CODE=6
 VERSION_NAME=1.5
 
 here=$(cd "$(dirname "$0")" && pwd)
-sdk=${ANDROID_TOOLS_ROOT:?set ANDROID_TOOLS_ROOT}
+sdk=${ANDROID_TOOLS_ROOT:-${FREEFALL_CACHE:-$HOME/.cache/freefall-linux}/android}
+[ -e "$sdk/platform/android-36/android.jar" ] || { echo "no Android SDK in $sdk: run $here/sdk.sh" >&2; exit 1; }
 jar=$sdk/platform/android-36/android.jar
 tools=$sdk/tools/android-16
 
@@ -42,7 +43,9 @@ mkdir "$tmp/base"
 javac --system none --patch-module "java.base=$core" -d "$tmp/base" "$tmp/base/module-info.java"
 cp "$core" "$tmp/base/base.jar"
 jar --update --file "$tmp/base/base.jar" -C "$tmp/base" module-info.class
-jmod create --module-version 17 --target-platform LINUX-OTHER --class-path "$tmp/base/base.jar" "$tmp/base/java.base.jmod"
+# jlink wants its own version on the module.
+jdk=$(javac -version 2>&1 | sed -n 's/^javac \([0-9]*\).*/\1/p')
+jmod create --module-version "$jdk" --target-platform LINUX-OTHER --class-path "$tmp/base/base.jar" "$tmp/base/java.base.jmod"
 jlink --module-path "$tmp/base/java.base.jmod" --add-modules java.base --disable-plugin system-modules --output "$tmp/system"
 cp "$(dirname "$(readlink -f "$(command -v javac)")")/../lib/jrt-fs.jar" "$tmp/system/lib/"
 javac -source 17 -target 17 --system "$tmp/system" -classpath "$jar:$tools/core-lambda-stubs.jar" \

@@ -1,5 +1,5 @@
 [Unit]
-Description=Freefall Guide for Hyprland
+Description=Freefall bar
 PartOf=graphical-session.target
 
 [Service]
