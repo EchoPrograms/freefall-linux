@@ -35,7 +35,7 @@ jobs:
       - name: Install and test
         run: |
           export FREEFALL_CACHE="$HOME/.cache/freefall-linux"
-          HOME=$(mktemp -d)
+          HOME=$(mktemp -d -p "$HOME") # test_crew expects a home under /home
           export HOME
           ./install.sh --yes
           .github/offline-tests.sh --throwaway-home
