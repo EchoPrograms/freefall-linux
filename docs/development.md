@@ -24,10 +24,13 @@ With a desktop, from `ROOT/gui`. `../lab/enter.sh` starts a disposable headless 
 home. It needs Hyprland, hyprlock, bwrap, jq and a graphics device:
 
     for t in bar panel speech; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
-    for t in remote phone draw; do setsid -w python3 test_$t.py; done    # the phone, both sides on this computer
+    ../lab/enter.sh timeout 240 python3 ~/.local/opt/freefall/gui/test_remote.py    # without timeout it ends with 143 although it prints ok
+    for t in phone draw; do setsid -w python3 test_$t.py; done
     ../lab/enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/mute_probe.py    # mute and unmute, real audio server
 
-`lab/sway.sh` tries the desktop layer on a headless Sway in Docker.
+`lab/sway.sh` tries the desktop layer on a headless Sway in Docker, away from your session. It takes `hypr/` and
+`squashfs-root/` from an installed Freefall (first argument, default ROOT) and writes screenshots to the folder given
+second (default `lab/results/sway`).
 
 The app, without a phone:
 

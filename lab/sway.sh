@@ -14,7 +14,7 @@ fi
 app=/root/.local/opt/freefall
 mkdir -p $app/.venv/bin /tmp/run
 chmod 700 /tmp/run
-cp -r /repo/gui $app/gui
+cp -R /repo/gui $app/gui
 ln -s /heavy/hypr /heavy/squashfs-root $app/
 ln -s /usr/bin/python3 $app/.venv/bin/python  # No voice here; the bar only needs it to exist.
 cat > /tmp/sway.conf <<'C'

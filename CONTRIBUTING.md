@@ -19,7 +19,8 @@ Run the tests that fit your change before you send it.
 
 ## Adding a desktop
 
-Everything that differs between compositors is meant to live in `gui/compositor.py`, which today knows Hyprland and Sway:
+Everything that differs between compositors is meant to live in `gui/compositor.py`, which today knows Hyprland and Sway.
+Hyprland from 0.55 can take Lua dispatchers and from 0.57 takes only those; older versions take the classic ones.
 
 - `kind()` says which one runs.
 - `command()` gives the program that does a window action (focus, close, workspace, move, fullscreen, float, cycle,
@@ -30,7 +31,8 @@ Everything that differs between compositors is meant to live in `gui/compositor.
 
 A new desktop also needs screen capture (`grim` needs wlroots-style capture), virtual keyboard and pointer input
 (`freefall-wayland` and `wtype`), and a layer-shell surface for the bar. GNOME lacks these protocols, so it needs other
-ways for all three. Add cases to `test_compositor.py`.
+ways for all three. Add cases to `test_compositor.py`, which
+runs against fake programs. `lab/sway.sh` runs the desktop layer for real on a headless Sway in Docker.
 
 ## Help wanted
 

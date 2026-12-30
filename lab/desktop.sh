@@ -20,7 +20,7 @@ C
 mkdir -p ~/.config/kitty ~/.mozilla/firefox/lab
 export MOZ_LEGACY_PROFILES=1  # Use the lab profile, not a new one per install.
 # A profile that is past every first-run page. profile.sh makes it.
-[ -d ~/.local/opt/freefall/lab/profile ] && cp -r ~/.local/opt/freefall/lab/profile/. ~/.mozilla/firefox/lab/
+[ -d ~/.local/opt/freefall/lab/profile ] && cp -R ~/.local/opt/freefall/lab/profile/. ~/.mozilla/firefox/lab/
 echo 'confirm_os_window_close 0
 update_check_interval 0' > ~/.config/kitty/kitty.conf
 printf '[Default Applications]\nx-scheme-handler/http=firefox.desktop\nx-scheme-handler/https=firefox.desktop\ntext/html=firefox.desktop\ninode/directory=org.kde.dolphin.desktop\ntext/csv=libreoffice-calc.desktop\n' > ~/.config/mimeapps.list

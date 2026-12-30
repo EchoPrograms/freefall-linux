@@ -56,6 +56,12 @@ for name, version in ("Gtk", "3.0"), ("GtkLayerShell", "0.1"), ("Atspi", "2.0"):
 gi.require_foreign("cairo")
 from gi.repository import Atspi, Gtk, GtkLayerShell' > /dev/null 2>&1
 }
+# The bar draws SVG icons of the Adwaita theme, which a bare Sway does not bring.
+svg() {
+    /usr/bin/python3 -c '
+from gi.repository import GdkPixbuf
+raise SystemExit(not any(f.get_name() == "svg" for f in GdkPixbuf.Pixbuf.get_formats()))' > /dev/null 2>&1
+}
 
 missing=()
 # need "check" "pacman names" "apt names" "dnf names" "zypper names"
@@ -71,6 +77,8 @@ check_required() {
         "python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-atspi-2.0 at-spi2-core" \
         "python3-gobject python3-cairo gtk3 gtk-layer-shell at-spi2-core" \
         "python3-gobject python3-gobject-Gdk python3-cairo python3-gobject-cairo typelib-1_0-Gtk-3_0 typelib-1_0-GtkLayerShell-0_1 typelib-1_0-Atspi-2_0 at-spi2-core"
+    need svg librsvg librsvg2-common librsvg2 gdk-pixbuf-loader-rsvg
+    need "[ -d /usr/share/icons/Adwaita ]" adwaita-icon-theme adwaita-icon-theme adwaita-icon-theme adwaita-icon-theme
     need "has grim" grim grim grim grim
     need "has wl-copy" wl-clipboard wl-clipboard wl-clipboard wl-clipboard
     need "has wtype" wtype wtype wtype wtype
@@ -237,7 +245,11 @@ done
 cat > "$HOME/.local/bin/freefall-gui" <<'LAUNCH'
 #!/bin/sh
 # The service needs to know which desktop session it belongs to.
-systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK XDG_CURRENT_DESKTOP TERMINAL 2>/dev/null
+set --
+for name in WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK XDG_CURRENT_DESKTOP TERMINAL; do
+    eval "[ -z \"\${$name:-}\" ]" || set -- "$@" "$name"
+done
+[ $# = 0 ] || systemctl --user import-environment "$@"
 if ! systemctl --user start freefall-guide.service; then
     notify-send Freefall 'The bar could not start. Check journalctl --user -u freefall-guide.'
     exit 1
@@ -285,6 +297,10 @@ fi
 # ---- what is left ----
 optional=()
 if ! has tesseract || ! grep -qx eng <<< "$(tesseract --list-langs 2> /dev/null)"; then optional+=("tesseract with English data: marks and clicks on text"); fi
+if [ -n "${SWAYSOCK:-}" ] || has sway; then
+    has swaylock || optional+=("swaylock: lock the screen")
+    has swayidle || optional+=("swayidle: lock when idle or asked by loginctl")
+fi
 has wpctl || optional+=("wpctl (wireplumber): volume")
 has playerctl || optional+=("playerctl: music and video")
 has brightnessctl || optional+=("brightnessctl: screen brightness")

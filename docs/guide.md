@@ -3,7 +3,8 @@
 Freefall is a bar that floats over your Hyprland or Sway desktop. Start it from the application menu or with
 `~/.local/bin/freefall-gui`. It runs as the user unit `freefall-guide.service`. Closing the bar ends its worker.
 
-In this guide, ROOT means `~/.local/opt/freefall`, where `install.sh` puts everything.
+In this guide, ROOT means `~/.local/opt/freefall`, where `install.sh` puts everything. For installing, first start,
+privacy and safety see [install.md](install.md).
 
 ## Controls
 
@@ -224,7 +225,7 @@ Python 3.13):
 The Android app is a second microphone, speaker and screen for the Freefall that runs on your computer. It reaches it over
 Tailscale only.
 
-- On the computer run `./install.sh --phone`. Build the app as in the [README](../README.md#phone) and install it on the
+- On the computer run `./install.sh --phone`. Build the app as in [install.md](install.md#phone-app) and install it on the
   phone. Open it, enter the computer's Tailscale name, then the 6-digit code the computer shows. The computer must be
   unlocked for that. One phone can be paired. `/usr/bin/python3 ~/.local/opt/freefall/gui/phone.py status`, `pair` and
   `forget` manage it.
