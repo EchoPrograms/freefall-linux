@@ -83,11 +83,18 @@ async def main():
         assert failed and "no such agent" in told
         await do('agent ask Snake "why?"')
         assert said[-1]["aside"] == "Hold on, let me ask Snake."
+        prefs = native.agents.model_preferences
+        prefs.AGENT = Path(tmp) / "agent-model"
         await do('agent start "Snake" "make snake" model=opus')
         assert "model" not in asked[-1]  # Nobody asked for Opus.
+        for chosen, model in (("sol", "sol"), ("auto", None), ("gone", None), ("sol", "sol")):
+            prefs.write(prefs.AGENT, chosen)
+            await do('agent start "Snake" "make snake" model=opus')
+            assert asked[-1].get("model") == model
         c.heard = "make snake with opus"
         await do('agent start "Snake" "make snake" model=opus')
         assert asked[-1]["model"] == "opus"
+        prefs.write(prefs.AGENT, "auto")
         assert c.notes[-1] == "Snake is under way with Opus 5.6, low effort."
         # Closing again in a later turn is refused once.
         posted = []

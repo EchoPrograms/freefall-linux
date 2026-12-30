@@ -3,17 +3,23 @@ package app.freefall.phone;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ImageDecoder;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.widget.Toast;
 
 import java.io.*;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -22,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class Session implements Link.Listener {
     static final class Item {
-        static final int USER = 0, ANSWER = 1, ERROR = 2, FILE = 3, SNAPSHOT = 4;
+        static final int USER = 0, ANSWER = 1, ERROR = 2, FILE = 3, SNAPSHOT = 4, SENT = 5;
         final int type;
         String text = "", mime = "";
         boolean done;
@@ -48,16 +54,56 @@ final class Session implements Link.Listener {
     private final AtomicInteger fileCount = new AtomicInteger();
     /** The visible screen, told after every change. */
     Runnable ui;
+    Runnable tasksUi; // its own: the main screen stops, and clears ui, only after the tasks screen has started
     final Set<Runnable> stageWatchers = new LinkedHashSet<>();
     private volatile Link link;
     private int started;
 
     boolean connected, pairing, denied, barUp = true, locked, busy, barMic;
     String notice = "", challenge = "", name = "", status = "", model = "", line = "", askId, askText = "";
+    record Model(String id, String label) {}
+    List<Model> guideModels = List.of(), agentModels = List.of();
+    String guideSelected = "", agentSelected = "";
     boolean answered;
+    int fiveHour = -1, week = -1; // percent left of the limits of the model's provider, -1: not known
+    String usage = "";
     boolean standby; // the microphone is on, but only the name counts
     boolean atLaptop; // the user talks or types there
     private boolean micLost;
+    int working, tasks;
+    Boolean screen; // whether the laptop's own is lit; null: unknown
+    static final class Task {
+        String id, name, state, meta, line;
+    }
+    List<Task> taskList; // null: not told yet
+    List<List<String>> chat; // who and text of the open task; null: not told yet, empty: the task is gone
+    String openTask = "";
+    private boolean watching; // the tasks screen is visible
+
+    static final int PICTURES = 4; // of one message
+    static final String PICTURE = "Picture from the user: "; // the line that the bar adds for each
+    static final class Picture {
+        File file;
+        byte[] data;
+        Bitmap thumb;
+    }
+    /** What is in a text field and not sent yet. */
+    static final class Draft {
+        String text = "";
+        final List<Picture> pictures = new ArrayList<>();
+        int loading; // pictures that are being scaled
+    }
+    /** A message to a task, shown until the bar's chat has it. */
+    static final class Sent {
+        String task, text;
+        List<Picture> pictures;
+        int before; // how often the chat had these words already
+        boolean shown;
+    }
+    final Draft draft = new Draft();
+    private final Map<String, Draft> taskDrafts = new HashMap<>();
+    final List<Sent> sent = new ArrayList<>();
+    private final ExecutorService scaler = Executors.newSingleThreadExecutor();
     final List<Item> items = new ArrayList<>();
     private static final int PAUSE = 5000; // ms. What is said sooner than that belongs to the same message
     private Item openHeard, openAnswer, spoken;
@@ -87,6 +133,7 @@ final class Session implements Link.Listener {
 
     void changed() {
         if (ui != null) ui.run();
+        if (tasksUi != null) tasksUi.run();
         background(false);
     }
 
@@ -216,14 +263,149 @@ final class Session implements Link.Listener {
         if (link != null) link.close(bye);
         link = null;
         lost();
+        forgetTasks();
+    }
+
+    private void forgetTasks() {
+        taskList = null;
+        chat = null;
+    }
+
+    void watchTasks(boolean on) {
+        watching = on;
+        askTasks();
+    }
+
+    Draft taskDraft(String id) { return taskDrafts.computeIfAbsent(id, k -> new Draft()); }
+
+    /** The words of a message without its picture lines. */
+    static String wordsOf(String entry) {
+        StringBuilder b = new StringBuilder();
+        for (String l : entry.split("\n")) if (!l.startsWith(PICTURE)) b.append(l).append('\n');
+        return b.toString().trim();
+    }
+
+    static int picturesOf(String entry) {
+        int n = 0;
+        for (String l : entry.split("\n")) if (l.startsWith(PICTURE)) n++;
+        return n;
+    }
+
+    private int times(String text, int pictures) {
+        int n = 0;
+        if (chat != null)
+            for (List<String> e : chat)
+                if (e.get(0).equals("user") && wordsOf(e.get(1)).equals(text) && picturesOf(e.get(1)) == pictures) n++;
+        return n;
+    }
+
+    private void sendPictures(List<Picture> pictures) {
+        for (Picture p : pictures) link.sendFile(Json.of("kind", "picture", "mime", "image/jpeg", "name", p.file.getName()), p.data);
+    }
+
+    private boolean ready(Draft d) {
+        return connected && d.loading == 0 && !(d.text.isBlank() && d.pictures.isEmpty());
+    }
+
+    /** False, and everything stays where it is, while it cannot go. */
+    boolean tell(Draft d) {
+        if (!ready(d) || !barUp || openTask.isEmpty()) return false;
+        Sent s = new Sent();
+        s.task = openTask;
+        s.text = d.text.trim();
+        s.pictures = List.copyOf(d.pictures);
+        s.before = times(s.text, s.pictures.size());
+        sendPictures(s.pictures);
+        send(Json.of("op", "tell", "id", s.task, "text", s.text, "pictures", s.pictures.size()));
+        sent.add(s);
+        if (sent.size() > 50) sent.remove(0);
+        d.text = "";
+        d.pictures.clear();
+        changed();
+        return true;
+    }
+
+    /** Scaled and turned upright off the main thread. */
+    void attach(Draft d, List<Uri> uris) {
+        int room = PICTURES - d.pictures.size() - d.loading;
+        if (uris.size() > room) toast(context.getString(R.string.too_many_pictures));
+        for (Uri uri : uris.subList(0, Math.max(0, Math.min(room, uris.size())))) {
+            int n = fileCount.incrementAndGet();
+            File target = new File(new File(received, String.valueOf(n)), "picture-" + n + ".jpg");
+            d.loading++;
+            scaler.execute(() -> {
+                Picture p = prepare(uri, target);
+                main.post(() -> {
+                    d.loading--;
+                    if (p == null) toast(context.getString(R.string.picture_failed));
+                    else d.pictures.add(p);
+                    changed();
+                });
+            });
+        }
+        changed();
+    }
+
+    private Picture prepare(Uri uri, File target) {
+        // another app chose this address: never a file path, which could name one of our own
+        if (!"content".equals(uri.getScheme())) return null;
+        try {
+            Bitmap read = decode(ImageDecoder.createSource(context.getContentResolver(), uri), 2048);
+            if (read == null) return null;
+            Bitmap flat = Bitmap.createBitmap(read.getWidth(), read.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(flat);
+            canvas.drawColor(Color.WHITE); // a JPEG has no transparency
+            canvas.drawBitmap(read, 0, 0, null);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            flat.compress(Bitmap.CompressFormat.JPEG, 85, out);
+            Picture p = new Picture();
+            p.file = target;
+            p.data = out.toByteArray();
+            target.getParentFile().mkdirs();
+            Files.write(target.toPath(), p.data);
+            float scale = Math.min(1f, 480f / Math.max(flat.getWidth(), flat.getHeight()));
+            p.thumb = Bitmap.createScaledBitmap(flat, Math.max(1, (int) (flat.getWidth() * scale)),
+                    Math.max(1, (int) (flat.getHeight() * scale)), true);
+            return p;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    private void toast(String text) { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); }
+
+    void openTask(String id) {
+        if (!id.equals(openTask)) chat = null;
+        openTask = id;
+        askTasks();
+    }
+
+    private void askTasks() {
+        send(Json.of("op", "tasks", "on", watching));
+        send(Json.of("op", "task", "id", watching ? openTask : ""));
+    }
+
+    private void noUsage() {
+        fiveHour = week = -1;
+        usage = "";
+    }
+
+    private void noModels() {
+        guideModels = agentModels = List.of();
+        guideSelected = agentSelected = "";
+        model = "";
     }
 
     private void lost() {
+        noUsage();
+        noModels();
         micLost |= sound.recording();
         micOff();
         sound.hush();
         connected = busy = barMic = standby = atLaptop = false;
         barUp = true;
+        working = tasks = 0;
+        screen = null;
         askId = null;
         openHeard = openAnswer = null;
         status = line = "";
@@ -248,6 +430,10 @@ final class Session implements Link.Listener {
             prefs.edit().remove("token").remove("host").apply();
             Keys.delete();
             items.clear();
+            draft.text = "";
+            draft.pictures.clear();
+            taskDrafts.clear();
+            sent.clear();
         }
         changed();
     }
@@ -300,13 +486,61 @@ final class Session implements Link.Listener {
         changed();
     }
 
-    void say(String text) {
-        send(Json.of("op", "say", "text", text, "speechSpeed", speechSpeed()));
-        Item i = add(Item.USER);
-        i.text = typed = text;
-        i.done = true;
-        openHeard = spoken = null;
+    void selectModel(String scope, String id) {
+        if (connected && barUp) send(Json.of("op", "model", "scope", scope, "id", id));
+    }
+
+    private static List<Model> models(Object data) {
+        List<Model> choices = new ArrayList<>();
+        if (data instanceof List<?> entries) {
+            for (Object entry : entries) {
+                if (entry instanceof Map<?, ?> choice
+                        && choice.get("id") instanceof String id && !id.isEmpty()
+                        && choice.get("label") instanceof String label && !label.isEmpty()) {
+                    choices.add(new Model(cut(id, 100), cut(label, 100)));
+                }
+            }
+        }
+        return choices;
+    }
+
+    /** The main screen's message. False, and everything stays where it is, while it cannot go. */
+    boolean say(Draft d) {
+        if (!ready(d)) return false;
+        say(d.text.trim(), List.copyOf(d.pictures));
+        d.text = "";
+        d.pictures.clear();
         changed();
+        return true;
+    }
+
+    /** A reply from the notification. */
+    void say(String text) {
+        say(text, List.of());
+        changed();
+    }
+
+    private void say(String text, List<Picture> pictures) {
+        Map<String, Object> m = Json.of("op", "say", "text", text, "speechSpeed", speechSpeed());
+        if (!pictures.isEmpty()) {
+            sendPictures(pictures);
+            m.put("pictures", pictures.size());
+        }
+        send(m);
+        for (Picture p : pictures) {
+            Item i = add(Item.SENT);
+            i.text = p.file.getName();
+            i.mime = "image/jpeg";
+            i.file = p.file;
+            i.thumb = p.thumb;
+            i.done = true;
+        }
+        if (!text.isEmpty()) {
+            Item i = add(Item.USER);
+            i.text = typed = text;
+            i.done = true;
+        }
+        openHeard = spoken = null;
     }
 
     void answer(boolean yes) {
@@ -446,6 +680,7 @@ final class Session implements Link.Listener {
             if (from != link) return;
             if (!willRetry) link = null;
             lost();
+            if (!willRetry) forgetTasks();
             int what = why instanceof UnknownHostException ? R.string.no_name : R.string.no_connection;
             notice = context.getString(what, host()) + " " + context.getString(R.string.check);
             if (willRetry && !visible() && Background.running != null) giveUpLater();
@@ -467,6 +702,7 @@ final class Session implements Link.Listener {
                 challenge = Json.str(m, "challenge");
                 sendSound();
                 askLive();
+                if (watching) askTasks();
                 if (Background.running != null) main.removeCallbacks(idle);
                 break;
             }
@@ -498,21 +734,29 @@ final class Session implements Link.Listener {
                 challenge = Json.str(m, "challenge");
                 break;
             case "error":
+                if (watching) toast(cut(Json.str(m, "text"), 500)); // the conversation is not in sight
                 error(cut(Json.str(m, "text"), 500));
                 message(cut(Json.str(m, "text"), 500));
                 return;
             case "bar":
                 barUp = Json.bool(m, "up");
                 if (!barUp) {
+                    noUsage();
+                    noModels();
                     micLost |= sound.recording();
                     micOff();
                     busy = barMic = standby = false;
                     askId = null;
                     openHeard = openAnswer = null;
                     status = line = "";
+                    working = tasks = 0;
+                    screen = null;
                     back = ink = null;
                     stageChanged();
-                } else sendSound();
+                } else {
+                    sendSound();
+                    if (watching) askTasks();
+                }
                 break;
             case "state": {
                 boolean took = barMic;
@@ -522,6 +766,9 @@ final class Session implements Link.Listener {
                 model = cut(Json.str(m, "model"), 100);
                 line = cut(Json.str(m, "line"), 500);
                 busy = Json.bool(m, "busy");
+                working = m.get("working") instanceof Double n ? n.intValue() : 0;
+                tasks = m.get("tasks") instanceof Double n ? n.intValue() : 0;
+                screen = m.get("screen") instanceof Boolean b ? b : null;
                 if (took && !barMic) micOff(); // only when it turns false
                 atLaptop = Json.bool(m, "here");
                 if (atLaptop) micLost = false;
@@ -536,6 +783,17 @@ final class Session implements Link.Listener {
                 }
                 break;
             }
+            case "models":
+                guideModels = models(m.get("guide"));
+                agentModels = models(m.get("agent"));
+                guideSelected = Json.str(m, "guideSelected");
+                agentSelected = Json.str(m, "agentSelected");
+                break;
+            case "usage":
+                fiveHour = Json.percent(m, "fiveHour");
+                week = Json.percent(m, "week");
+                usage = cut(Json.str(m, "text"), 300);
+                break;
             case "heard": {
                 String text = cut(Json.str(m, "text"), 20000);
                 boolean fin = Json.bool(m, "final");
@@ -583,10 +841,41 @@ final class Session implements Link.Listener {
                 if (!Json.bool(m, "ink")) ink = null;
                 stageChanged();
                 break;
+            case "tasks": {
+                List<Task> told = new ArrayList<>();
+                for (Map<String, Object> o : objects(m.get("items"), 200)) {
+                    Task t = new Task();
+                    t.id = Json.str(o, "id");
+                    t.name = cut(Json.str(o, "name"), 200);
+                    t.state = cut(Json.str(o, "state"), 20);
+                    t.meta = cut(Json.str(o, "meta"), 200);
+                    t.line = cut(Json.str(o, "line"), 500);
+                    told.add(t);
+                }
+                taskList = told;
+                break;
+            }
+            case "task":
+                if (!Json.str(m, "id").equals(openTask)) return;
+                chat = new ArrayList<>();
+                for (Map<String, Object> o : objects(m.get("chat"), 100)) // shortcut: one TextView each, long ones are cut
+                    chat.add(List.of(Json.str(o, "who"), cut(Json.str(o, "text"), 20000)));
+                for (Sent s : sent)
+                    if (!s.shown && s.task.equals(openTask)) s.shown = times(s.text, s.pictures.size()) > s.before;
+                break;
             default:
                 return;
         }
         changed();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> objects(Object list, int most) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (list instanceof List<?> all)
+            for (Object o : all)
+                if (o instanceof Map && out.size() < most) out.add((Map<String, Object>) o);
+        return out;
     }
 
     private static String cut(String s, int max) { return s.length() <= max ? s : s.substring(0, max) + "\u2026"; }

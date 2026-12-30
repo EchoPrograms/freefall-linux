@@ -69,4 +69,23 @@
     <string name="page">Page %1$d of %2$d</string>
     <string name="speech_speed">Phone speech speed</string>
     <string name="speed_value">%1$.2f×</string>
+    <string name="tasks">Tasks</string>
+    <string name="tasks_working">%1$d working</string>
+    <string name="screen_on">Screen on</string>
+    <string name="screen_off">Screen off</string>
+    <string name="no_tasks">No tasks</string>
+    <string name="loading_tasks">Loading tasks…</string>
+    <string name="add_picture">Add picture</string>
+    <string name="remove_picture">Remove picture %1$d</string>
+    <string name="adding_picture">Adding…</string>
+    <string name="too_many_pictures">A message takes at most 4 pictures.</string>
+    <string name="picture_failed">A picture could not be read.</string>
+    <string name="message_hint">Message this task</string>
+    <plurals name="pictures">
+        <item quantity="one">%1$d picture</item>
+        <item quantity="other">%1$d pictures</item>
+    </plurals>
+    <string name="guide_model">Model</string>
+    <string name="background_model">Model for tasks</string>
+    <string name="guide_model_choice">Model, %1$s. %2$s</string>
 </resources>

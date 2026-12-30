@@ -9,6 +9,8 @@
     <color name="accent_text">#ff7246</color>
     <color name="ok">#7de4b4</color>
     <color name="error">#ff7993</color>
+    <color name="warn">#ffd166</color>
+    <color name="track">#454752</color>
     <color name="pressed">#33ffffff</color>
     <color name="raised">#262932</color>
     <color name="live_border">#ff8fa5</color>

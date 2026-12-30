@@ -35,8 +35,46 @@ def request(text, call):
         return "off" if "off" in match.groups() else "on"
 
 
-def brightness(action, *, maintain=False):
+def backlight():
     device, = [p for p in BACKLIGHT.iterdir() if any(x.endswith("-eDP-1") for x in p.resolve().parts)]
+    return device
+
+
+def visible():
+    """Whether the built-in panel is lit. None: there is none, or Hyprland does not say."""
+    env = os.environ
+    try:
+        level = int((backlight() / "brightness").read_text())
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(1)
+            sock.connect(f"{env['XDG_RUNTIME_DIR']}/hypr/{env['HYPRLAND_INSTANCE_SIGNATURE']}/.socket.sock")
+            sock.sendall(b"j/monitors")
+            monitors = json.loads(sock.makefile("rb").read())
+        return level > 0 and any(m["name"] == "eDP-1" and m["dpmsStatus"] is True for m in monitors)
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def put(device, target):
+    # User services have no logind session of their own.
+    service = "org.freedesktop.login1"
+    seat = subprocess.check_output([
+        "busctl", "--json=short", "get-property", service,
+        "/org/freedesktop/login1/seat/seat0", service + ".Seat", "ActiveSession"
+    ], timeout=2)
+    session = json.loads(seat)["data"][1]
+    subprocess.run(["busctl", "call", service, session, service + ".Session",
+                    "SetBrightness", "ssu", "backlight", device.name, str(target)],
+                   check=True, timeout=2)
+    for _ in range(25):
+        if int((device / "brightness").read_text()) == target:
+            return
+        time.sleep(.01)
+    raise OSError("Brightness change failed")
+
+
+def brightness(action, *, maintain=False):
+    device = backlight()
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / "brightness.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -59,23 +97,13 @@ def brightness(action, *, maintain=False):
                 target = max(1, maximum // 4)
         else:
             raise ValueError(action)
-        if current != target:
-            # User services have no logind session of their own.
-            service = "org.freedesktop.login1"
-            seat = subprocess.check_output([
-                "busctl", "--json=short", "get-property", service,
-                "/org/freedesktop/login1/seat/seat0", service + ".Seat", "ActiveSession"
-            ], timeout=2)
-            session = json.loads(seat)["data"][1]
-            subprocess.run(["busctl", "call", service, session, service + ".Session",
-                            "SetBrightness", "ssu", "backlight", device.name, str(target)],
-                           check=True, timeout=2)
-            for _ in range(25):
-                if int(level.read_text()) == target:
-                    break
-                time.sleep(.01)
-            else:
-                raise OSError("Brightness change failed")
+        if maintain and saved.exists():
+            # Hypridle remembered our 0 as the level to put back at the next touch. Under the black filter nobody sees this.
+            put(device, int(saved.read_text()))
+            subprocess.run(["brightnessctl", "-q", "-d", device.name, "-s"], check=True, timeout=2, stdout=subprocess.DEVNULL)
+            put(device, 0)
+        elif current != target:
+            put(device, target)
         if action == "on":
             saved.unlink(missing_ok=True)
         return "Laptop brightness is at minimum." if action == "off" else "Laptop brightness restored."
@@ -108,7 +136,7 @@ def snapshot(paths):
 
 def virtual():
     try:
-        return 0 <= time.time() - MARK.stat().st_mtime < .12
+        return time.time() - MARK.stat().st_mtime < .12  # In the future while Freefall types something long.
     except FileNotFoundError:
         return False
 

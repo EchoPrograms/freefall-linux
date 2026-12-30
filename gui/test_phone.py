@@ -240,8 +240,17 @@ async def test():
         client.send(op=op)
     client.writer.write(phone.frame(b"B", b"file") + phone.frame(b"A", b"sound"))
     client.send(op="stop")
-    await wait(lambda: len(bar_got) == 3)
-    assert [k for k, _ in bar_got] == [b"J", b"A", b"J"] and b"early" in bar_got[0][1] and b"stop" in bar_got[2][1]
+    await wait(lambda: len(bar_got) == 4)
+    assert [k for k, _ in bar_got] == [b"J", b"B", b"A", b"J"] and b"early" in bar_got[0][1] and b"stop" in bar_got[3][1]
+    client.send(op="tasks", on=True)
+    client.send(op="task", id="a1")
+    client.send(op="tell", id="a1", text="more")
+    await wait(lambda: len(bar_got) == 7)
+    client.send(op="model", scope="guide", id="claude")
+    await wait(lambda: len(bar_got) == 8)
+    stranger = await Client().open()  # No hello: its picture reaches nobody.
+    stranger.writer.write(phone.frame(b"B", b"file"))
+    assert await stranger.closed() == [] and len(bar_got) == 8
     for name in phone.OWN_EVENTS:
         bar_writers[-1].write(phone.message(ev=name))
     bar_writers[-1].write(phone.frame(b"A", b"speech") + phone.message(ev="text", text="hi"))

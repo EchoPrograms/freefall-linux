@@ -155,12 +155,14 @@ class Access:
             await p.wait()
 
 
-def mark_virtual_input():
-    # Tell the OLED curtain that this input came from Freefall.
+def mark_virtual_input(seconds=0):
+    # Tell the OLED curtain that this input came from Freefall, and how long it goes on.
     import os
     if runtime := os.environ.get("XDG_RUNTIME_DIR"):
         with suppress(OSError):
-            (Path(runtime) / "freefall-virtual-input").touch()
+            mark = Path(runtime) / "freefall-virtual-input"
+            mark.touch()
+            os.utime(mark, (time.time() + seconds,) * 2)
 
 
 class Desktop:
@@ -414,8 +416,11 @@ class Desktop:
             else:
                 # A key without a use takes Escape's code.
                 # shortcut: Chromium takes no emoji from a key. Paste them if that is ever needed.
-                mark_virtual_input()
-                await call(HELPERS / "wtype", "-k", "XF86Launch9", "-", data=part.encode(), timeout=25)
+                mark_virtual_input(25)
+                try:
+                    await call(HELPERS / "wtype", "-k", "XF86Launch9", "-", data=part.encode(), timeout=25)
+                finally:
+                    mark_virtual_input()
 
     async def rewrite(self, window, old, new):
         """Change text that was typed into a field, from its end. shortcut: it does not see what the user types there themselves."""

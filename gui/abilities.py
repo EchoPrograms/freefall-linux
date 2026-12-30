@@ -27,6 +27,7 @@ SURE = 0.9  # 0.85 let 4% of tricky near misses through, 0.9 about 1%. See ../la
 LONGEST = 12  # Words. Longer sentences name something else as well.
 MOST = 40
 FILE = Path.home() / ".config/freefall/abilities.json"
+PANEL = str(Path(__file__).with_name("laptop_screen.py"))
 OTHER = "Anything else: a question, several steps, a named app, website, button or text, something to write, find, make or buy"
 # Offered only with a login for Alexa. What it does is the user's own sentence.
 LIGHTS = "house lights"
@@ -73,8 +74,12 @@ BASE = {
     "undo": ("Undo the last change", "press ctrl+z"),
     "zoom in": ("Make everything on the page bigger", "zoom in"),
     "zoom out": ("Make everything on the page smaller", "zoom out"),
+    "screen off": ("Turn the laptop's own screen off or black, while everything goes on", ["/usr/bin/python3", PANEL, "off"]),
+    "screen on": ("Turn the laptop's own screen back on", ["/usr/bin/python3", PANEL, "on"]),
     "lock": ("Lock the computer", ["loginctl", "lock-session"]),
 }
+# For the main model only: laptop_screen.request() has the plain orders, and the small model was never measured on these.
+PLANNED = {"screen off", "screen on"}
 # These keys mean something else in other programs: ctrl+r searches the history of a shell, ctrl+z stops its program.
 BROWSER = {"new tab", "close tab", "reopen tab", "next tab", "previous tab", "back", "forward", "reload", "top", "bottom", "zoom in", "zoom out", "undo"}
 
@@ -293,7 +298,7 @@ class Abilities:
     async def pick(self, text):
         """(name, what it does), or None."""
         mine = {k: v for k, v in learned().items() if not v["when"].startswith("say: ")}
-        when = {**{k: v[0] for k, v in BASE.items()}, **{k: v["when"] for k, v in mine.items()}}
+        when = {**{k: v[0] for k, v in BASE.items() if k not in PLANNED}, **{k: v["when"] for k, v in mine.items()}}
         if alexa.ready():
             when[LIGHTS] = LIGHTS_WHEN
         a = await self.ask(text, type="choice", instructions="Which single desktop action does this spoken request ask for?",

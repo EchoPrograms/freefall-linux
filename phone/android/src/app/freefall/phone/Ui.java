@@ -1,8 +1,10 @@
 package app.freefall.phone;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.drawable.InsetDrawable;
 import android.text.TextUtils;
+import android.text.method.LinkMovementMethod;
 import android.view.*;
 import android.widget.*;
 
@@ -42,6 +44,65 @@ final class Ui {
     }
 
     static void show(View v, boolean on) { v.setVisibility(on ? View.VISIBLE : View.GONE); }
+
+    static View divider(Context c) {
+        View v = new View(c);
+        v.setBackgroundColor(c.getColor(R.color.border));
+        v.setLayoutParams(lp(FILL, dp(c, 1), 0));
+        return v;
+    }
+
+    /** One entry of a conversation: the user's in a bubble on the right, everything else plain on the left. */
+    static TextView said(Context c, boolean user, int color) {
+        TextView t = text(c, 16, color);
+        t.setTextIsSelectable(true);
+        t.setMovementMethod(LinkMovementMethod.getInstance());
+        t.setLinkTextColor(c.getColor(R.color.accent_text));
+        if (user) {
+            t.setBackgroundResource(R.drawable.bubble);
+            t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
+        }
+        return t;
+    }
+
+    static LinearLayout.LayoutParams saidAt(Context c, boolean user, boolean wrap) {
+        LinearLayout.LayoutParams p = lp(wrap || user ? WRAP : FILL, WRAP, 0);
+        p.setMargins(dp(c, 8), dp(c, 8), dp(c, 8), 0);
+        if (user) {
+            p.gravity = Gravity.END;
+            p.leftMargin = dp(c, 56);
+        }
+        return p;
+    }
+
+    static EditText field(Context c, int hint, int type) {
+        EditText e = new EditText(c);
+        e.setId(View.generateViewId());
+        e.setHint(hint);
+        e.setInputType(type);
+        e.setTextSize(16);
+        e.setTextColor(c.getColor(R.color.text));
+        e.setHintTextColor(c.getColor(R.color.secondary));
+        e.setBackgroundResource(R.drawable.field);
+        e.setMinHeight(dp(c, 48));
+        e.setPadding(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 8));
+        return e;
+    }
+
+    /** A picture in a conversation, opened by a tap. */
+    static ImageButton thumb(Context c, Bitmap picture, String name, View.OnClickListener click) {
+        ImageButton b = new ImageButton(c);
+        b.setImageBitmap(picture);
+        b.setAdjustViewBounds(true);
+        b.setMaxWidth(dp(c, 220));
+        b.setMaxHeight(dp(c, 160));
+        b.setBackgroundResource(R.drawable.bubble);
+        b.setClipToOutline(true); // the picture gets its round corners
+        b.setPadding(0, 0, 0, 0);
+        b.setContentDescription(c.getString(R.string.picture, name));
+        b.setOnClickListener(click);
+        return b;
+    }
 
     static Button button(Context c, int label, View.OnClickListener click) {
         Button b = new Button(c);

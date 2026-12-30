@@ -11,6 +11,7 @@ from freefall.server import dispatch
 
 import abilities
 import alexa
+import model_preferences
 
 LONGEST = 1500  # Characters in one background command.
 SPLIT = """Two kinds of work:
@@ -33,7 +34,8 @@ sketch "everything the picture should show" [X Y W H]   (an artist draws it in c
 place "file or https address" X Y W [H]   (shows a picture on top of the screen, X Y is its top left corner and W its width in screenshot pixels, ratio kept, any size up to the whole screen and beyond. Instead of the quotes: clipboard, screen (a screenshot; from=X,Y,W,H at the end for a part of it) or @id from the list of drawings (moves or resizes that one))
 dictate X Y "the message so far" [exact] [send=KEYS]   (only when they ask for dictation, see Dictation below. exact keeps their own words; X Y is the text field, which gets clicked. send only where return does not send, as in a mail)
 fast on | fast off        (your own fast mode)
-do "name" [N]             (at once, on this desktop: """ + abilities.NAMES + """. Never look for commands or shortcuts for these)
+do "name" [N]             (at once, on this desktop: """ + abilities.NAMES + """. Never look for commands or shortcuts for these.
+                          "screen off" makes the laptop's own display black for people, while you still see and use it: the only way for that, never dpms)
 ability "name" when="what the user means" do="press super+x"   (save or update one personal instant command. Use when="say: name" with the spoken phrase as the name for exact triggers. Otherwise describe the intent for flexible wording. Only teach what the user requested. Save without performing the action.)
 - "Make save draft an instant shortcut for Control S" -> ability "save draft" when="say: save draft" do="press ctrl+s"
 - "Create an instant command called music time to open Spotify" -> ability "music time" when="say: music time" do="open Spotify"
@@ -256,7 +258,9 @@ async def execute(args, words, heard):
     op, agent = args["op"], args.get("agent", "")
     if op == "start":
         if args.get("model", "").split(" ")[0].lower() not in heard:
-            args.pop("model", None)  # Only the user names a model. Otherwise what is left of each plan decides.
+            args.pop("model", None)  # Only the user names a model. Otherwise their choice in the menu, or what is left of each plan decides.
+            if (chosen := model_preferences.read(model_preferences.AGENT)) in model_preferences.AGENT_MODELS:
+                args["model"] = chosen
         fields = {k: args[k] for k in ("name", "task", "model", "effort", "dir", "then") if args.get(k)}
         r = await request(op="start", request=words, **fields)
         a = r["agent"]

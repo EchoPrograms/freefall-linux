@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
@@ -33,7 +34,8 @@ public class ViewerActivity extends Activity {
     private Session session;
     private ZoomView live;
     private FrameLayout content;
-    private LinearLayout bar;
+    private LinearLayout root, bar;
+    private ImageButton leave;
     private File file;
     private String mime;
     private PdfRenderer pdf; // used on the worker only
@@ -42,7 +44,7 @@ public class ViewerActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         session = Session.get(this);
-        LinearLayout root = box(this, LinearLayout.VERTICAL);
+        root = box(this, LinearLayout.VERTICAL);
         bar = box(this, LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(this, 8), dp(this, 4), dp(this, 8), dp(this, 4));
@@ -62,6 +64,11 @@ public class ViewerActivity extends Activity {
             live.setContentDescription(title.getText());
             live.setKeepScreenOn(true);
             content.addView(live);
+            leave = icon(this, R.drawable.ic_back, R.string.back, v -> finish());
+            FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(this, 48), dp(this, 48), Gravity.TOP | Gravity.START);
+            corner.setMargins(dp(this, 16), dp(this, 16), 0, 0);
+            content.addView(leave, corner);
+            orient(getResources().getConfiguration());
             return;
         }
         String path = getIntent().getStringExtra("path");
@@ -81,6 +88,34 @@ public class ViewerActivity extends Activity {
         else other();
         action(R.drawable.ic_save, R.string.save, this::save);
         action(R.drawable.ic_share, R.string.share, this::share);
+    }
+
+    /** Landscape is low: the laptop's screen gets all of it, and the way back lies in the free strip beside the picture. */
+    private void orient(Configuration c) {
+        boolean wide = c.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (!wide && getIntent().getBooleanExtra("turned", false)) { // it came with the turn, and goes with it
+            finish();
+            return;
+        }
+        show(bar, !wide);
+        show(leave, wide);
+        root.setBackgroundColor(wide ? Color.BLACK : Color.TRANSPARENT);
+        WindowInsetsController bars = getWindow().getInsetsController();
+        bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        if (wide) {
+            bars.hide(WindowInsets.Type.systemBars());
+            root.setOnApplyWindowInsetsListener((v, in) -> WindowInsets.CONSUMED);
+            root.setPadding(0, 0, 0, 0);
+        } else {
+            bars.show(WindowInsets.Type.systemBars());
+            insets(root);
+        }
+        root.requestApplyInsets();
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (live != null) orient(c);
     }
 
     private void action(int drawable, int label, Runnable run) {

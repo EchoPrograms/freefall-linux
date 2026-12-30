@@ -17,6 +17,7 @@ from pathlib import Path
 
 tmp = Path(tempfile.mkdtemp())
 os.environ["FREEFALL_CREW_SOCK"] = str(tmp / "crew.sock")
+os.environ["FREEFALL_STATE"] = str(tmp / "state")
 
 import app
 import remote
@@ -59,10 +60,15 @@ def fake(cmd, log=None, **how):
 
 
 app.launch = fake
+stop = app.stop
+app.stop = lambda p: None if isinstance(p, Worker) else stop(p)
+app.model_preferences.AGENT = tmp / "agent-model"
 app.STATE, app.PREFERENCE, app.VOICE_PREFERENCE, app.FAST = tmp, tmp / "model", tmp / "voice", tmp / "fast"
 remote.GRACE = 1
 lock = [False]
 remote.locked = lambda: lock[0]
+screen = [None]
+remote.laptop_screen.visible = lambda: screen[0]
 g = app.init()
 
 
@@ -128,6 +134,12 @@ assert state["name"] == "Freefall" and state["mic"] is False and state["busy"] i
 assert state["here"] and not g.ink.away  # Being connected is not using it: no messages pop up there.
 idle(0.5)
 assert len([e for e in p.events if e["ev"] == "state"]) < 3, p.events
+
+# The usage left, for the ring.
+assert p.last("usage") == dict(ev="usage", fiveHour=None, week=None, text="")
+g.snapshot = dict(usage=dict(codex=dict(windows=[dict(name="5h", used=50), dict(name="week", used=18)])))
+idle(2, lambda: p.last("usage")["week"])
+assert p.last("usage") == dict(ev="usage", fiveHour=50, week=82, text="Codex usage\n5-hour: 50% left\nWeekly: 82% left")
 
 # Typed. The worker knows where the user is.
 p.say(op="say", text="Show me my notes")
@@ -355,6 +367,106 @@ idle(2, lambda: p.last("state"))
 assert p.last("state")["here"] and not (tmp / "on-phone").exists()
 at_laptop.clear()
 
+# Background tasks: counted in the state, told in full only when asked for. The screen is left out while unknown.
+p.say(op="clear")
+idle(0.3)
+assert p.last("state")["tasks"] == 0 and p.last("state")["working"] == 0 and "screen" not in p.last("state")
+long = [dict(t=1, kind="activity", text="Reading"), dict(t=2, kind="message", text="Looking at **it**")]
+agent = dict(id="a1", name="Tidy", label="Opus 5.6", effort="high", state="working", activity="Reading files", started=time.time() - 120,
+             request="Tidy the notes", task="Tidy", log=long, requests=[], result="")
+job = dict(id="j1", command="make", state="done", output="x" * 4000, started=time.time() - 300, ended=time.time())
+active = time.monotonic()
+g.snapshot, screen[0] = dict(agents=[agent], jobs=[job]), False
+idle(1.4)
+assert (p.last("state")["tasks"], p.last("state")["working"], p.last("state")["screen"]) == (2, 1, False), p.last("state")
+assert not p.last("tasks") and not p.last("task")
+p.say(op="tasks", on=True)
+idle(2, lambda: p.last("tasks"))
+assert p.last("tasks")["items"] == [dict(id="a1", name="Tidy", state="working", meta="Opus 5.6 · high · 2 min", line="Reading files"),
+                                    dict(id="j1", name="make", state="done", meta="Command · 5 min · done", line="x" * 199 + "…")], p.last("tasks")
+p.say(op="task", id="a1")
+idle(2, lambda: p.last("task"))
+assert p.last("task")["chat"] == [dict(who="user", text="Tidy the notes"), dict(who="agent", text="Looking at **it**")], p.last("task")
+agent.update(state="done", result="All tidy.", log=[dict(t=0, kind="user", text="Tidy them"), *long])
+idle(0.4)
+assert p.last("task")["chat"] == [dict(who="user", text="Tidy them"), dict(who="agent", text="Looking at **it**"), dict(who="agent", text="All tidy.")]
+agent.update(result="Looking at **it**")
+idle(0.4)
+assert len(p.last("task")["chat"]) == 2  # Said once.
+agent.update(state="waiting", requests=[dict(id="r", type="approval", text="rm x")])
+idle(0.4)
+assert p.last("task")["chat"][-1] == dict(who="agent", text="Wants to: rm x")
+p.say(op="task", id="j1")
+idle(2, lambda: p.last("task")["id"] == "j1")
+assert p.last("task")["chat"] == [dict(who="output", text="x" * 3000)]
+g.snapshot = dict(agents=[agent], jobs=[])
+idle(2, lambda: p.last("task")["chat"] == [])
+p.say(op="task", id="")
+p.say(op="tasks", on=False)
+idle(0.3)
+told = len(p.events)
+g.snapshot, screen[0] = {}, True
+idle(1.4)
+assert [e["ev"] for e in p.events[told:] if e["ev"] in ("tasks", "task")] == [] and p.last("state")["screen"] is True
+
+# Pictures: our own copy without metadata, and the message waits for all of them.
+def photo(size=(3000, 1000), data=None):
+    if data is None:
+        out, exif = io.BytesIO(), Image.Exif()
+        exif[0x0112] = 6  # Turned by a quarter.
+        Image.new("RGB", size, "red").save(out, "JPEG", exif=exif)
+        data = out.getvalue()
+    p.link.sendall(remote.packed(dict(kind="picture", mime="image/jpeg", name="../IMG_1.jpg"), data))
+
+
+asks, tells, ask_before, request_before = [], [], g.ask, g.crew.request
+g.ask = lambda text, **how: asks.append((text, how.get("pictures", [])))
+g.crew.request = lambda data, done: (tells.append(data), done(dict(ok=data["text"] != "fail", error="No crew.")))
+folder = tmp / "state/pictures"
+photo()
+p.say(op="say", text="", pictures=1)
+idle(3, lambda: asks)
+text, (path,) = asks.pop()
+assert text == "" and path.parent == folder and stat.S_IMODE(path.stat().st_mode) == 0o600 and stat.S_IMODE(folder.stat().st_mode) == 0o700
+with Image.open(path) as image:
+    assert image.size == (683, 2048) and not image.getexif(), image.size
+g.confirmation, g.summary = "q", "Sure?"
+photo((10, 10))
+p.say(op="say", text="Look", pictures=1)
+idle(3, lambda: asks)
+assert asks.pop()[0] == "Look" and g.confirmation == "q"  # It is not an answer to the question.
+g.confirmation = None
+g.snapshot = dict(agents=[agent], jobs=[])
+photo((10, 10))
+p.say(op="tell", id="a1", text="Like this", pictures=1)
+idle(3, lambda: tells)
+assert tells[-1]["op"] == "tell" and tells[-1]["agent"] == "a1" and tells[-1]["text"].startswith(f"Like this\nPicture from the user: {folder}/phone-"), tells
+p.say(op="tell", id="a1", text="fail")
+idle(2, lambda: p.last("error").get("text") == "No crew.")
+p.say(op="tell", id="j1", text="Not an agent")
+idle(2, lambda: p.last("error").get("text") == "That task is not there any more.")
+assert len(tells) == 2
+photo(data=b"no picture")
+p.say(op="say", text="Broken", pictures=1)
+idle(2, lambda: "could not be read" in p.last("error").get("text", ""))
+idle(0.3)
+before = len(list(folder.iterdir()))
+for _ in range(5):
+    photo((10, 10))
+p.say(op="say", text="Five", pictures=5)
+idle(3, lambda: "did not all arrive" in p.last("error").get("text", ""))
+assert not asks and len(list(folder.iterdir())) == before + 4
+for i in range(remote.KEPT):
+    (folder / f"phone-20000101-000000-{i:09}.jpg").touch()
+(folder / "mine.jpg").touch()
+photo((10, 10))
+p.say(op="say", text="Plain")  # A message without them drops what waits.
+idle(3, lambda: asks)
+assert asks.pop() == ("Plain", []) and not g.remote.pictures
+assert len(list(folder.glob("phone-*.jpg"))) == remote.KEPT and (folder / "mine.jpg").exists()
+g.ask, g.crew.request, g.snapshot = ask_before, request_before, {}
+g.confirmation = None
+
 # A second phone takes over.
 q = Phone()
 idle(2, lambda: q.last("state") and p.gone)
@@ -366,6 +478,30 @@ idle(2, lambda: q.gone and not g.remote.on)
 # Gone for good: the laptop is as it was, without what was put on the phone.
 idle(4, lambda: not g.ink.away)
 assert g.tts and not g.listening and not g.ink.strokes, g.ink.strokes  # "clear" took the old box too.
+# A phone selection waits for the current guide turn and controls the next launch.
+p = Phone()
+idle(2, lambda: p.last("models"))
+assert p.last("models")["guideSelected"] == "codex"
+p.say(op="say", text="First model")
+idle(2, lambda: g.pending)
+first = g.worker
+p.say(op="model", scope="guide", id="claude")
+idle(2, lambda: p.last("models")["guideSelected"] == "claude")
+assert g.worker is first and app.PREFERENCE.read_text().strip() == "claude"
+worker(done=True, answer="First answer", written="", ink=[], size=[1, 1])
+idle(2, lambda: p.last("state")["model"] == "Claude Haiku")
+assert g.worker is not first and "--claude" in started[-1] and not g.history
+p.say(op="say", text="Second model")
+idle(2, lambda: b'"op": "ask"' in g.worker.stdin.getvalue())
+assert sent("ask")[-1]["question"] == "Second model"
+
+p.say(op="model", scope="agent", id="sol")
+idle(2, lambda: p.last("models")["agentSelected"] == "sol")
+assert app.model_preferences.AGENT.read_text().strip() == "sol"
+p.say(op="model", scope="agent", id="unknown")
+idle(2, lambda: p.last("error"))
+assert g.model_options()["agentSelected"] == "sol"
+
 g.quit()
 assert not (tmp / "phone.sock").exists()
 print("ok")

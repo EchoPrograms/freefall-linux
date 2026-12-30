@@ -2,24 +2,25 @@ package app.freefall.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.graphics.drawable.InsetDrawable;
+import android.net.Uri;
 import android.hardware.biometrics.BiometricManager.Authenticators;
 import android.hardware.biometrics.BiometricPrompt;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
-import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
-import android.text.TextWatcher;
-import android.text.method.LinkMovementMethod;
 import android.text.method.ScrollingMovementMethod;
+import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.text.util.Linkify;
@@ -31,8 +32,10 @@ import android.widget.*;
 
 import java.nio.charset.StandardCharsets;
 import java.security.Signature;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -48,16 +51,23 @@ public class MainActivity extends Activity {
     private Session session;
     private final Map<Session.Item, Row> rows = new HashMap<>();
     private boolean resumed, talks;
+    private int way; // the orientation seen last
     private static boolean asked; // Android itself stops asking after two refusals
     private boolean follow = true; // the conversation stays at its end until the user scrolls up
 
-    private View setup, main, banner, card, dot;
-    private EditText host, code, input;
+    private View setup, main, banner, card, modelControl;
+    private Ring dot;
+    private EditText host, code;
+    private Composer composer;
     private TextView setupNotice, hostLabel, codeLabel, title, status, notice, line, question;
     private Button connect, again, cancel, no, yes;
-    private ImageButton voice, snapshot, live, send, mic;
+    private ImageButton voice, snapshot, live, mic;
     private ZoomView stage;
     private LinearLayout middle, conversation;
+    private View glance, screenMark;
+    private ImageView screenIcon;
+    private TextView screenText;
+    private Button taskEntry;
     private ScrollView scroll;
 
     @Override protected void onCreate(Bundle saved) {
@@ -69,6 +79,26 @@ public class MainActivity extends Activity {
         insets(root);
         setContentView(root);
         orient(getResources().getConfiguration());
+        way = getResources().getConfiguration().orientation;
+        if (saved == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) shared(getIntent());
+    }
+
+    /** Pictures from another app wait in the text field; they are never sent by themselves. */
+    private void shared(Intent i) {
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(i.getAction())) {
+            Uri one = i.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            if (one != null) uris.add(one);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+            List<Uri> many = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+            if (many != null) uris.addAll(many);
+        }
+        uris.removeIf(u -> u == null);
+        if (!uris.isEmpty()) session.attach(session.draft, uris);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == Composer.PICK && result == RESULT_OK) composer.picked(data);
     }
 
     private View setupScreen() {
@@ -81,12 +111,12 @@ public class MainActivity extends Activity {
         setupNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         hostLabel = text(this, 14, R.color.secondary);
         hostLabel.setText(R.string.host_label);
-        host = field(R.string.host_hint, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        host = field(this, R.string.host_hint, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         host.setText(session.host());
         hostLabel.setLabelFor(host.getId());
         codeLabel = text(this, 14, R.color.secondary);
         codeLabel.setText(R.string.code_label);
-        code = field(R.string.code_hint, InputType.TYPE_CLASS_NUMBER);
+        code = field(this, R.string.code_hint, InputType.TYPE_CLASS_NUMBER);
         code.setFilters(new InputFilter[] {new InputFilter.LengthFilter(6)});
         codeLabel.setLabelFor(code.getId());
         connect = button(this, R.string.connect, v -> connectOrPair());
@@ -120,40 +150,32 @@ public class MainActivity extends Activity {
         return s;
     }
 
-    private EditText field(int hint, int type) {
-        EditText e = new EditText(this);
-        e.setId(View.generateViewId());
-        e.setHint(hint);
-        e.setInputType(type);
-        e.setTextSize(16);
-        e.setTextColor(getColor(R.color.text));
-        e.setHintTextColor(getColor(R.color.secondary));
-        e.setBackgroundResource(R.drawable.field);
-        e.setMinHeight(dp(this, 48));
-        e.setPadding(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 8));
-        return e;
-    }
-
     private View mainScreen() {
         LinearLayout l = box(this, LinearLayout.VERTICAL);
 
         LinearLayout bar = box(this, LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(this, 12), dp(this, 4), dp(this, 8), dp(this, 4));
-        dot = new View(this);
-        dot.setBackgroundResource(R.drawable.dot);
+        bar.setPadding(dp(this, 4), dp(this, 4), dp(this, 8), dp(this, 4));
+        dot = new Ring(this);
+        dot.setOnClickListener(v -> new android.app.AlertDialog.Builder(this).setMessage(session.usage)
+                .setPositiveButton(android.R.string.ok, null).show());
         LinearLayout names = box(this, LinearLayout.VERTICAL);
+        modelControl = names;
+        names.setMinimumHeight(dp(this, 48));
+        names.setGravity(Gravity.CENTER_VERTICAL);
+        names.setOnClickListener(v -> modelPicker(true));
+        names.setTooltipText(getString(R.string.guide_model));
         title = oneLine(text(this, 16, R.color.text));
         status = oneLine(text(this, 13, R.color.secondary));
-        title.setPadding(dp(this, 8), 0, dp(this, 8), 0);
-        status.setPadding(dp(this, 8), 0, dp(this, 8), 0);
+        title.setPadding(dp(this, 4), 0, dp(this, 8), 0);
+        status.setPadding(dp(this, 4), 0, dp(this, 8), 0);
         names.addView(title);
         names.addView(status);
         snapshot = icon(this, R.drawable.ic_snapshot, R.string.snapshot, v -> session.send(Json.of("op", "snapshot")));
         voice = icon(this, R.drawable.ic_sound, R.string.voice_off, v -> session.setSound(!session.soundOn()));
         live = icon(this, R.drawable.ic_live, R.string.live_on, v -> session.setLive(!session.liveOn));
         ImageButton menu = icon(this, R.drawable.ic_menu, R.string.menu, this::menu);
-        bar.addView(dot, lp(dp(this, 12), dp(this, 12), 0));
+        bar.addView(dot, lp(dp(this, 48), dp(this, 48), 0));
         bar.addView(names, lp(0, WRAP, 1));
         bar.addView(voice, lp(dp(this, 48), dp(this, 48), 0));
         bar.addView(live, lp(dp(this, 48), dp(this, 48), 0));
@@ -161,9 +183,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams apart = lp(dp(this, 48), dp(this, 48), 0);
         bar.addView(menu, apart);
         l.addView(bar);
-        View divider = new View(this);
-        divider.setBackgroundColor(getColor(R.color.border));
-        l.addView(divider, lp(FILL, dp(this, 1), 0));
+        l.addView(divider(this));
+        l.addView(glance = glanceRow());
 
         notice = text(this, 14, R.color.error);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -223,50 +244,68 @@ public class MainActivity extends Activity {
         around.setMargins(dp(this, 8), dp(this, 4), dp(this, 8), dp(this, 4));
         l.addView(card = ask, around);
 
-        LinearLayout controls = box(this, LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.BOTTOM);
-        controls.setPadding(dp(this, 8), dp(this, 8), dp(this, 8), dp(this, 8));
-        input = field(R.string.type_hint, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setHorizontallyScrolling(false);
-        input.setMaxLines(4);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        input.setOnEditorActionListener((v, action, event) -> {
-            say();
-            return true;
-        });
-        input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) { sendOrStop(); }
-        });
-        mic = icon(this, R.drawable.ic_mic, R.string.mic_on, v -> toggleMic());
-        send = icon(this, R.drawable.ic_send, R.string.send, v -> {
+        composer = new Composer(this, session, R.string.type_hint, this::say, this::sendOrStop);
+        composer.bind(session.draft);
+        composer.send.setOnClickListener(v -> {
             if (!stops()) say();
             else session.halt();
         });
-        controls.addView(input, lp(0, WRAP, 1));
-        for (ImageButton b : new ImageButton[] {mic, send}) {
-            b.setBackgroundResource(R.drawable.circle); // as high as the field
-            LinearLayout.LayoutParams p = lp(dp(this, 48), dp(this, 48), 0);
-            p.leftMargin = dp(this, 8);
-            controls.addView(b, p);
-        }
-        l.addView(controls);
+        mic = composer.add(R.drawable.ic_mic, R.string.mic_on, v -> toggleMic());
+        l.addView(composer);
         return l;
     }
 
     /** One place for both: while it works, there is nothing to send until something is typed. */
     private boolean stops() {
-        return session.halts() && input.getText().toString().isBlank();
+        return session.halts() && composer.blank();
     }
 
-    private void sendOrStop() {
-        boolean stops = stops(), can = session.connected && (stops || !input.getText().toString().isBlank());
-        send.setImageResource(stops ? R.drawable.ic_stop : R.drawable.ic_send);
-        send.setContentDescription(getString(stops ? R.string.stop : R.string.send));
-        send.setTooltipText(send.getContentDescription());
-        send.setEnabled(can);
-        send.setImageAlpha(can ? 255 : 100);
+    private void sendOrStop() { composer.update(session.connected, stops()); }
+
+    /** The background tasks and the laptop's screen, each only while it is known. */
+    private View glanceRow() {
+        LinearLayout row = box(this, LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(this, 48));
+        row.setPadding(dp(this, 8), 0, dp(this, 8), 0);
+        taskEntry = button(this, R.string.tasks, v -> startActivity(new Intent(this, TasksActivity.class)));
+        taskEntry.setTextSize(14);
+        taskEntry.setBackground(new InsetDrawable(getDrawable(R.drawable.button), 0, dp(this, 6), 0, dp(this, 6)));
+        taskEntry.setPadding(dp(this, 16), dp(this, 10), dp(this, 16), dp(this, 10));
+        LinearLayout end = box(this, LinearLayout.HORIZONTAL);
+        end.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        screenIcon = new ImageView(this);
+        screenIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // the words say it
+        screenIcon.setImageTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.secondary)));
+        screenText = text(this, 14, R.color.secondary);
+        screenText.setPadding(dp(this, 8), dp(this, 4), dp(this, 4), dp(this, 4));
+        end.addView(screenIcon, lp(dp(this, 20), dp(this, 20), 0));
+        end.addView(screenText);
+        screenMark = end;
+        row.addView(taskEntry, lp(WRAP, WRAP, 0));
+        row.addView(end, lp(0, WRAP, 1));
+        LinearLayout l = box(this, LinearLayout.VERTICAL);
+        l.addView(row);
+        l.addView(divider(this));
+        return l;
+    }
+
+    private void glances(boolean up) {
+        boolean has = up && session.tasks > 0, knows = up && session.screen != null;
+        if (has) {
+            SpannableStringBuilder s = new SpannableStringBuilder(getString(R.string.tasks)).append("  ");
+            int from = s.length();
+            s.append(session.working > 0 ? getString(R.string.tasks_working, session.working) : String.valueOf(session.tasks));
+            s.setSpan(new ForegroundColorSpan(getColor(R.color.secondary)), from, s.length(), 0);
+            if (!s.toString().contentEquals(taskEntry.getText())) taskEntry.setText(s);
+        }
+        if (knows) {
+            screenIcon.setImageResource(session.screen ? R.drawable.ic_screen : R.drawable.ic_screen_off);
+            set(screenText, getString(session.screen ? R.string.screen_on : R.string.screen_off));
+        }
+        taskEntry.setVisibility(has ? View.VISIBLE : View.INVISIBLE);
+        show(screenMark, knows);
+        show(glance, has || knows);
     }
 
     /** Landscape is low: the stage goes beside the conversation. */
@@ -280,11 +319,18 @@ public class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         orient(c);
+        boolean turned = way == Configuration.ORIENTATION_PORTRAIT && c.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        way = c.orientation;
+        // Like a video app. The focus: a turn that happened under another screen is only reported on the way back.
+        if (turned && resumed && hasWindowFocus() && session.liveOn && session.connected && !session.locked
+                && !getWindow().getDecorView().getRootWindowInsets().isVisible(WindowInsets.Type.ime()))
+            startActivity(new Intent(this, ViewerActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("stage", true).putExtra("turned", true));
     }
 
     @Override protected void onStart() {
         super.onStart();
-        session.ui = this::render;
+        session.ui = render;
         session.stageWatchers.add(showStage);
         session.started();
         render();
@@ -303,13 +349,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         if (talks) hideKeyboard();
-        session.ui = null;
+        if (session.ui == render) session.ui = null; // a share may have started another of these screens
         session.stageWatchers.remove(showStage);
         session.stopped(isChangingConfigurations());
         super.onStop();
     }
 
     private final Runnable showStage = this::stage;
+    private final Runnable render = this::render;
 
     private void stage() {
         stage.set(session.back(), session.ink);
@@ -339,17 +386,31 @@ public class MainActivity extends Activity {
         setupNotice.setTextColor(getColor(session.denied || !pairing && !connecting ? R.color.error : R.color.text));
 
         boolean up = session.connected;
-        dot.getBackground().mutate().setTint(getColor(up && session.barUp ? R.color.ok
-                : up || connecting && session.notice.isEmpty() ? R.color.secondary : R.color.error));
+        dot.set(getColor(up && session.barUp ? R.color.ok
+                : up || connecting && session.notice.isEmpty() ? R.color.secondary : R.color.error), session.fiveHour, session.week);
+        dot.setContentDescription(session.usage);
+        dot.setClickable(!session.usage.isEmpty());
+        dot.setFocusable(!session.usage.isEmpty());
+        dot.setImportantForAccessibility(session.usage.isEmpty() ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         set(title, session.name.isEmpty() ? getString(R.string.app_name) : session.name);
         String state = !up ? getString(connecting && session.notice.isEmpty() ? R.string.connecting : R.string.not_connected)
                 : !session.barUp ? getString(R.string.no_bar)
                 : session.status.isEmpty() || session.model.isEmpty() ? session.status + session.model
                 : session.status + " \u00b7 " + session.model;
+        boolean canChooseGuide = up && session.barUp && !session.guideModels.isEmpty();
+        modelControl.setClickable(canChooseGuide);
+        modelControl.setFocusable(canChooseGuide);
+        if (canChooseGuide) {
+            String selected = session.guideModels.stream()
+                    .filter(m -> m.id().equals(session.guideSelected))
+                    .map(Session.Model::label).findFirst().orElse(session.model);
+            modelControl.setContentDescription(getString(R.string.guide_model_choice, selected, state));
+        } else modelControl.setContentDescription(null);
         set(status, state);
         set(notice, session.notice);
         show(notice, !up && !session.notice.isEmpty());
         show(banner, up && session.locked);
+        glances(up);
         stage();
         conversation();
         set(line, session.line);
@@ -414,13 +475,8 @@ public class MainActivity extends Activity {
                 row = new Row();
                 row.view = rowView(item);
                 rows.put(item, row);
-                LinearLayout.LayoutParams p = lp(item.type == Session.Item.SNAPSHOT || item.type == Session.Item.USER ? WRAP : FILL, WRAP, 0);
-                p.setMargins(dp(this, 8), dp(this, 8), dp(this, 8), 0);
-                if (item.type == Session.Item.USER) {
-                    p.gravity = Gravity.END;
-                    p.leftMargin = dp(this, 56);
-                }
-                conversation.addView(row.view, p);
+                conversation.addView(row.view, saidAt(this, item.type == Session.Item.USER || item.type == Session.Item.SENT,
+                        item.type == Session.Item.SNAPSHOT));
             }
             if (row.version == item.version) continue;
             row.version = item.version;
@@ -452,34 +508,15 @@ public class MainActivity extends Activity {
     }
 
     private View rowView(Session.Item item) {
-        if (item.type == Session.Item.SNAPSHOT && item.thumb != null) {
-            ImageButton b = new ImageButton(this);
-            b.setImageBitmap(item.thumb);
-            b.setAdjustViewBounds(true);
-            b.setMaxWidth(dp(this, 220));
-            b.setMaxHeight(dp(this, 160));
-            b.setBackgroundResource(R.drawable.bubble);
-            b.setClipToOutline(true); // the picture gets its round corners
-            b.setPadding(0, 0, 0, 0);
-            b.setContentDescription(getString(R.string.picture, item.text));
-            b.setOnClickListener(v -> open(item));
-            return b;
-        }
+        if ((item.type == Session.Item.SNAPSHOT || item.type == Session.Item.SENT) && item.thumb != null)
+            return thumb(this, item.thumb, item.text, v -> open(item));
         if (item.type >= Session.Item.FILE) {
             Button b = button(this, R.string.app_name, v -> open(item));
             b.setText(item.text);
             b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             return b;
         }
-        TextView t = text(this, 16, item.type == Session.Item.ERROR ? R.color.error : R.color.text);
-        t.setTextIsSelectable(true);
-        t.setMovementMethod(LinkMovementMethod.getInstance());
-        t.setLinkTextColor(getColor(R.color.accent_text));
-        if (item.type == Session.Item.USER) {
-            t.setBackgroundResource(R.drawable.bubble);
-            t.setPadding(dp(this, 14), dp(this, 8), dp(this, 14), dp(this, 8));
-        }
-        return t;
+        return said(this, item.type == Session.Item.USER, item.type == Session.Item.ERROR ? R.color.error : R.color.text);
     }
 
     private void open(Session.Item item) {
@@ -515,8 +552,33 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    private void modelPicker(boolean guide) {
+        List<Session.Model> choices = guide ? session.guideModels : session.agentModels;
+        if (!session.connected || !session.barUp || choices.isEmpty()) return;
+        String selected = guide ? session.guideSelected : session.agentSelected;
+        String[] labels = new String[choices.size()];
+        int checked = -1;
+        for (int i = 0; i < choices.size(); i++) {
+            Session.Model model = choices.get(i);
+            labels[i] = model.label();
+            if (model.id().equals(selected)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(guide ? R.string.guide_model : R.string.background_model)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    session.selectModel(guide ? "guide" : "agent", choices.get(which).id());
+                    dialog.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
+        m.getMenu().add(0, 6, 0, R.string.guide_model)
+                .setEnabled(session.connected && session.barUp && !session.guideModels.isEmpty());
+        m.getMenu().add(0, 7, 0, R.string.background_model)
+                .setEnabled(session.connected && session.barUp && !session.agentModels.isEmpty());
         m.getMenu().add(0, 1, 0, R.string.new_conversation).setEnabled(session.connected);
         m.getMenu().add(0, 2, 0, R.string.speech_speed);
         m.getMenu().add(0, 3, 0, R.string.lock).setEnabled(session.connected);
@@ -526,6 +588,8 @@ public class MainActivity extends Activity {
             switch (i.getItemId()) {
                 case 1 -> session.newConversation();
                 case 2 -> speechSpeed();
+                case 6 -> modelPicker(true);
+                case 7 -> modelPicker(false);
                 case 3 -> session.send(Json.of("op", "lock"));
                 case 4 -> {
                     host.setText("");
@@ -539,17 +603,13 @@ public class MainActivity extends Activity {
     }
 
     private void say() {
-        String text = input.getText().toString().trim();
-        if (text.isEmpty() || !session.connected) return;
-        input.setText("");
-        hideKeyboard(); // the answer needs the space
         follow = true;
-        session.say(text);
+        if (session.say(session.draft)) hideKeyboard(); // the answer needs the space
     }
 
     private void hideKeyboard() {
-        input.clearFocus(); // or it is back with the next look at the app
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
+        composer.input.clearFocus(); // or it is back with the next look at the app
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(composer.input.getWindowToken(), 0);
     }
 
     private void toast(CharSequence s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }

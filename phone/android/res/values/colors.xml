@@ -11,6 +11,8 @@
     <color name="on_accent">#1d1f26</color>
     <color name="ok">#0f7a55</color>
     <color name="error">#b3213a</color>
+    <color name="warn">#946200</color>
+    <color name="track">#cfd1d8</color>
     <color name="pressed">#22000000</color>
     <color name="raised">#e6e7eb</color>
     <color name="live">#b3264a</color>
