@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds build/Freefall.apk. No Gradle, no network.
 set -euo pipefail
-VERSION_CODE=6
-VERSION_NAME=1.5
+VERSION_CODE=10
+VERSION_NAME=1.9
 
 here=$(cd "$(dirname "$0")" && pwd)
 sdk=${ANDROID_TOOLS_ROOT:-${FREEFALL_CACHE:-$HOME/.cache/freefall-linux}/android}

@@ -1,11 +1,13 @@
 """The expandable part of the bar: the last command in full, speed, session, tokens and plan usage."""
 
+import math
+import time
 from pathlib import Path
 
-from overlay import Gtk
+from overlay import Gtk, cairo, drop
 import effort
 from name import DEFAULT, NAME, clean
-from panel import Panel, css, providers, put, text_label, vbox
+from panel import Panel, css, providers, put, text_label, vbox, when
 
 SPEECH_SPEED = Path.home() / ".config/freefall/guide-speech-speed"
 
@@ -22,6 +24,56 @@ def saved_speed():
 
 PLANS = {"codex": "Codex", "claude": "Claude"}
 MODELS = {"codex": "terra", "claude": "haiku"}  # Claude has weekly windows for single models.
+
+SPANS = {"5h": "5-hour", "week": "Weekly"}
+
+
+def remaining(brain, usage, now=None):
+    """({"5h": percent left, "week": percent left}, the same in words) for the provider of the chosen model."""
+    now = now or time.time()
+    left, words = {}, {}
+    for w in ((usage or {}).get(brain) or {}).get("windows") or []:
+        name, used, resets = w.get("name"), w.get("used"), w.get("resets")
+        if name not in SPANS or not isinstance(used, (int, float)) or w.get("model", MODELS[brain]).lower() != MODELS[brain]:
+            continue
+        if isinstance(resets, (int, float)) and resets <= now:  # Started anew since it was read.
+            used, resets = 0, None
+        share = max(0, min(100, 100 - round(used)))
+        if share < left.get(name, 101):  # The tighter one counts.
+            left[name] = share
+            words[name] = f"{SPANS[name]}: {share}% left" + (f", resets {when(resets)}" if resets else "")
+    return left, "\n".join([f"{PLANS[brain]} usage", *(words[n] for n in SPANS if n in words)]) if left else ""
+
+
+def ring(widget, c, left):
+    """The drop, in a ring of what is left: the top half for five hours, the bottom half for the week."""
+    size = 36
+    c.translate((widget.get_allocated_width() - size) / 2, (widget.get_allocated_height() - size) / 2)
+    c.set_line_width(3)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    gap = 0.16  # Between the halves, for the round ends too.
+    for name, way in (("5h", 1), ("week", -1)):
+        if name not in left:
+            continue
+        for share, color in ((100, (0.27, 0.28, 0.34)), (left[name], level(left[name]))):
+            if share:
+                c.save()
+                c.translate(size / 2, size / 2)
+                c.scale(1, way)  # Both halves run from left to right.
+                c.new_path()
+                c.arc(0, 0, 16, math.pi + gap, math.pi + gap + (math.pi - 2 * gap) * share / 100)
+                c.restore()
+                c.set_source_rgb(*color)
+                c.stroke()
+    c.translate(size / 2, size / 2)
+    c.scale(0.8, 0.8)
+    c.translate(-14.5, -14.5)  # The middle of the drop.
+    drop(widget, c)
+
+
+def level(left):
+    """The same steps as the bars of the panels."""
+    return (1, 0.47, 0.6) if left <= 10 else (1, 0.82, 0.4) if left <= 25 else (0.95, 0.96, 0.97)
 
 
 def count(n):

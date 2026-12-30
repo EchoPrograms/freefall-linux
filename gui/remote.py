@@ -24,8 +24,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib
 
+import laptop_screen
 from lockscreen import locked
 from name import NAME
+from panel import BUSY, OPEN, question, tasks, words
 
 MOST = 32 << 20  # Bytes in one frame.
 TICK = 0.1
@@ -33,6 +35,7 @@ WIDE = 1600  # Pixels of the picture of the marks.
 GRACE = 60  # Seconds after which a phone that is gone does not come back.
 PACE = 300_000  # Bytes a second for a drawing while it grows: the phone may be on mobile data.
 AHEAD = 0.8  # Seconds of speech that the phone gets before they are due.
+PICTURES, KEPT = 4, 50  # Of one message, and on the disk.
 RATE = 24000
 TEXT = {".md": "markdown", ".markdown": "markdown", ".html": "html", ".htm": "html"}
 PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -73,6 +76,56 @@ def viewable(path, name):
             if "\0" not in text:
                 mime = "text/plain"
     return dict(kind="file", mime=mime, name=name), data
+
+
+def picture(data):
+    """A picture from the phone, kept as a JPEG of our own without its metadata. None if it is not one."""
+    from PIL import Image, ImageOps
+
+    try:
+        size = int.from_bytes(data[:2], "big")
+        if size > min(4096, len(data) - 2) or json.loads(data[2 : 2 + size]).get("kind") != "picture":
+            return None
+        with Image.open(io.BytesIO(data[2 + size :]), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > 40_000_000:
+                return None
+            image = ImageOps.exif_transpose(image).convert("RGB")
+        image.thumbnail((2048, 2048))
+        image.info.clear()
+        folder = Path(os.environ.get("FREEFALL_STATE") or Path.home() / ".local/state/freefall") / "pictures"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = folder / f"phone-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}.jpg"
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+            image.save(out, "JPEG", quality=90)
+        for old in sorted(folder.glob("phone-????????-??????-?????????.jpg"))[:-KEPT]:
+            old.unlink(missing_ok=True)
+        return path
+    except Exception:  # Whatever a decoder makes of bytes from outside.
+        return None
+
+
+def row(key, item, job):
+    name, meta, line = words(item, job)
+    return dict(id=key, name=name, state=item.get("state", "working"), meta=meta, line=line)
+
+
+def chat(item=None, job=False):
+    """What was said in a task. [] only when there is no such task."""
+    if item is None:
+        return []
+    if job:
+        return [dict(who="output", text=str(item.get("output") or "").rstrip()[-3000:])]
+    log = item.get("log") or []
+    out = [dict(who="user" if e.get("kind") == "user" else "agent", text=str(e.get("text") or "").strip())
+           for e in log if e.get("kind") in ("user", "message")]
+    if not log or log[0].get("kind") != "user":  # Only the newest entries are kept.
+        out.insert(0, dict(who="user", text=str(item.get("request") or item.get("task") or "").strip()))
+    out += [dict(who="agent", text=question(r.get("type"), r.get("text"), [str(o.get("label", o) if isinstance(o, dict) else o) for o in r.get("options") or []]))
+            for r in item.get("requests") or []]
+    result = str(item.get("result") or "").strip()
+    if result and item.get("state") not in OPEN and out[-1]["text"] != result[:4000].strip():  # The log cuts there.
+        out.append(dict(who="agent", text=result))
+    return out
 
 
 class Remote:
@@ -141,7 +194,10 @@ class Remote:
         self.drawing = False
         self.drawn, self.painted_at, self.next_paint = None, 0, 0
         self.locked = locked()
+        self.screen = laptop_screen.visible()
         self.checked = time.monotonic()
+        self.listing, self.opened = False, ""  # What of the tasks the phone looks at.
+        self.pictures = []  # Those of the message that comes next. None: one that could not be read.
         self.speech_speed = 100
         self.tts = True
         if self.leaving:
@@ -270,14 +326,54 @@ class Remote:
                         with suppress(OSError, ValueError):  # Muted at this moment.
                             reader.stdin.write(data[1:])
                             reader.stdin.flush()
+                elif data[:1] == b"B":  # Decoded here, off the main loop and before what follows it.
+                    GLib.idle_add(self.keep, link, picture(data[1:]))
                 elif data[:1] == b"J" and isinstance(event := json.loads(data[1:]), dict):
                     GLib.idle_add(self.handle, link, event)
         GLib.idle_add(self.detach, link)
+
+    def keep(self, link, path):
+        if link is not self.link:
+            return False
+        self.pictures.append(path)
+        if not path:
+            self.error("A picture could not be read, so the message was not sent.")
+        for old in self.pictures[:-PICTURES]:
+            if old:
+                old.unlink(missing_ok=True)
+        del self.pictures[:-PICTURES]
+        return False
+
+    def take(self, claimed):
+        """The pictures of a message. None: not all of them are there, so it must not go."""
+        waiting, self.pictures = self.pictures, []
+        if claimed in (None, 0):
+            return []
+        if type(claimed) is not int or not 0 < claimed <= len(waiting):
+            self.error("The pictures did not all arrive, so the message was not sent.")
+            return None
+        taken = waiting[-claimed:]
+        return None if None in taken else taken
+
+    def tell_task(self, task, text, pictures):
+        if task not in [a.get("id") for a in self.bar.snapshot.get("agents") or []]:
+            self.error("That task is not there any more.")
+            return
+        text = "\n".join([*([text] if text else []), *(f"Picture from the user: {p}" for p in pictures)])
+        self.bar.crew.request(dict(op="tell", agent=task, text=text),
+                              lambda reply: reply.get("ok") or self.error(reply.get("error") or "That did not work."))
 
     def handle(self, link, r):
         if link is not self.link:
             return False
         bar, op, on = self.bar, r.get("op"), r.get("on") is True
+        if op in ("tasks", "task"):  # Looking is not using it.
+            if op == "tasks":
+                self.listing = on
+            else:
+                self.opened = r["id"] if isinstance(r.get("id"), str) else ""
+            self.sent.pop(op, None)  # Asked again: told again.
+            return False
         if op in ("sound", "say", "mic"):
             speed = r.get("speechSpeed")
             if isinstance(speed, int) and speed in range(75, 201, 5):
@@ -289,17 +385,26 @@ class Remote:
         elif op == "mic":
             if not self.here and bar.listening:
                 bar.mute()
-        elif op == "say" and isinstance(r.get("text"), str) and (text := r["text"].strip()[:4000]):
-            self.to_phone()
-            self.heard(text, True)
-            if bar.confirmation:
-                bar.fresh = True
-                bar.answer_question(dict(text=text))
+        elif op in ("say", "tell") and isinstance(r.get("text"), str):
+            text, pictures = r["text"].strip()[:4000], self.take(r.get("pictures"))
+            if pictures is None or not (text or pictures):
+                pass
+            elif op == "tell":
+                self.tell_task(r.get("id"), text, pictures)
             else:
-                bar.accepted = True
-                bar.ask(text)
+                self.to_phone()
+                if text:
+                    self.heard(text, True)
+                if bar.confirmation and not pictures:
+                    bar.fresh = True
+                    bar.answer_question(dict(text=text))
+                else:
+                    bar.accepted = True
+                    bar.ask(text, pictures=pictures) if pictures else bar.ask(text)
         elif op == "answer" and bar.confirmation and r.get("id") == self.question():
             bar.notice_action(bar.accept if r.get("yes") is True else bar.cancel)
+        elif op == "model" and isinstance(r.get("id"), str):
+            bar.select_model(r.get("scope"), r["id"])
         elif op == "stop":
             bar.cancel_turn()
         elif op == "hush":
@@ -344,9 +449,20 @@ class Remote:
         if now - self.checked > 1:
             self.checked = now
             self.locked = locked()
+            self.screen = laptop_screen.visible()
         busy = bool(bar.pending or bar.acting or bar.speech)
+        items = tasks(bar.snapshot)
+        working = sum(item.get("state") in BUSY for item, _ in items.values())
+        screen = {} if self.screen is None else dict(screen=self.screen)
         self.tell(ev="state", here=self.here, status="On the computer" if self.here else bar.status.get_text(), line=bar.line.get_child().get_text() if bar.line.get_visible() else "",
-                  model=bar.model.get_label().rstrip(" ⇄"), name=NAME, mic=self.on and bar.listening, standby=self.on and bar.standby, busy=busy)
+                  model=bar.model.get_label().removesuffix(" ▾"), name=NAME, mic=self.on and bar.listening, standby=self.on and bar.standby, busy=busy,
+                  working=working, tasks=len(items), **screen)
+        if self.listing:
+            self.tell(ev="tasks", items=[row(key, *item) for key, item in items.items()])
+        if self.opened:
+            self.tell(ev="task", id=self.opened, chat=chat(*items.get(self.opened, ())))
+        self.tell(ev="models", **bar.model_options())
+        self.tell(ev="usage", fiveHour=bar.left.get("5h"), week=bar.left.get("week"), text=bar.left_text)
         written = bar.ink.written
         if written and written != self.text and written != self.over:
             start = self.text[:80]

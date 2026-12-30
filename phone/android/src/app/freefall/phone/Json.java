@@ -29,6 +29,12 @@ final class Json {
         return o instanceof String ? (String) o : "";
     }
 
+    /** 0 to 100, or -1. */
+    static int percent(Map<String, Object> m, String key) {
+        Object o = m.get(key);
+        return o instanceof Double ? (int) Math.max(0, Math.min(100, (Double) o)) : -1;
+    }
+
     static boolean bool(Map<String, Object> m, String key) { return Boolean.TRUE.equals(m.get(key)); }
 
     static String write(Map<String, Object> m) {

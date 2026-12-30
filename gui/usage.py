@@ -12,14 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workers
 
-MODELS = {  # key -> id, provider, label, cost relative to terra
-    "astra": ("gpt-6.3-astra", "codex", "Astra 6.3", 8),
-    "sol": ("gpt-6.2-sol", "codex", "Sol 6.2", 2),
-    "terra": ("gpt-6.1-terra", "codex", "Terra 6.1", 1),
-    "opus": ("claude-opus-5-6", "claude", "Opus 5.6", 4),
-    "sonnet": ("claude-sonnet-5-6", "claude", "Sonnet 5.6", 2),
-    "haiku": ("claude-haiku-5-5", "claude", "Haiku 5.5", 0.1),
-}
+from model_preferences import AGENT_MODELS as MODELS
+
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 NAMES = {"codex": "Codex", "claude": "Claude"}
 SPANS = {"5h": 5 * 3600, "week": 7 * 86400}

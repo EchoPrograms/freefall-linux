@@ -3,6 +3,7 @@
 import compositor
 import json
 import laptop_screen
+import model_preferences
 import os
 import re
 import shutil
@@ -19,9 +20,9 @@ from pathlib import Path
 from gi.repository import GLib
 
 from ahead import composes, informational, reply, stops, unfinished, while_working
-from details import Details, clock
+from details import Details, clock, remaining, ring
 from name import CALL, NAME, save as save_name
-from overlay import Gdk, Gtk, Ink, Layer, Pango, drop, surface
+from overlay import Gdk, Gtk, Ink, Layer, Pango, surface
 from panel import BUSY, OPEN, Crew, Panel, flat, option, summary, usage_text
 from remote import Remote
 from speak import RATE, VOICES, SpeechStream, pieces
@@ -40,11 +41,11 @@ BRAIN = ROOT / "squashfs-root/python/bin/python3"
 VOICE = ROOT / ".venv/bin/python"
 STATE = Path(os.environ["XDG_RUNTIME_DIR"]) / "freefall-guide"
 STATE.mkdir(mode=0o700, exist_ok=True)
-# Click order: name -> button label, what the tooltip calls it, input hint
+# Model key -> display label, what the tooltip calls it, input hint
 BRAINS = {
-    "codex": ("Codex Terra ⇄", "Codex Terra", "Ask Terra…"),
-    "claude": ("Claude Haiku ⇄", "Claude Haiku", "Ask Claude…"),
-    "local": ("Qwen NPU ⇄", "local Qwen3-VL 4B on the NPU", "Ask Qwen…"),
+    "codex": ("Codex Terra ▾", "Codex Terra", "Ask Terra…"),
+    "claude": ("Claude Haiku ▾", "Claude Haiku", "Ask Claude…"),
+    "local": ("Qwen NPU ▾", "local Qwen3-VL 4B on the NPU", "Ask Qwen…"),
 }
 PREFERENCE = Path.home() / ".config/freefall/guide-model"
 VOICE_PREFERENCE = Path.home() / ".config/freefall/guide-voice"
@@ -215,9 +216,9 @@ class Guide:
         self.acting = False  # A desktop task is running. Talking does not stop it.
         self.fresh = False  # The utterance started after the open question appeared.
         self.steered = None  # Id of the task that was sent more words.
-        saved = PREFERENCE.read_text().strip() if PREFERENCE.exists() else ""
+        saved = model_preferences.read(PREFERENCE)
         self.brains = installed()
-        self.brain = saved if saved in self.brains else next(iter(self.brains), "codex")
+        self.next_model = self.brain = saved if saved in self.brains else next(iter(self.brains), "codex")
         saved = VOICE_PREFERENCE.read_text().strip() if VOICE_PREFERENCE.exists() else ""
         self.speaker = saved if saved in VOICES else next(iter(VOICES))
         self.listening = self.pending = self.accepted = self.typing = False
@@ -256,13 +257,15 @@ class Guide:
         self.win.add(self.panel)
         row = Gtk.Box(spacing=4)
         self.panel.add(row)
-        mark = Gtk.DrawingArea()
-        mark.set_size_request(28, 28)
-        mark.connect("draw", lambda w, c: (c.translate(0, (w.get_allocated_height() - 28) / 2 + 1), drop(w, c), True)[2])
+        self.left, self.left_text = {}, ""  # Of the provider's limits. The phone shows it too.
+        mark = self.mark = Gtk.DrawingArea()
+        mark.set_size_request(36, 36)
+        mark.connect("draw", lambda w, c: (ring(w, c, self.left), True)[1])
         handle = Gtk.EventBox()
         handle.set_visible_window(False)
         handle.add(mark)
         handle.set_tooltip_text(f"Drag to move {NAME}")
+        self.handle = handle
         self.drag = None
         self.win.connect("size-allocate", self.fit)
         handle.add_events(
@@ -281,7 +284,7 @@ class Guide:
         self.model = Gtk.Button()
         self.model.set_name("model")
         self.model.set_alignment(0, 0.5)  # Flush with the status below it.
-        self.model.connect("clicked", lambda _: self.model_switch())
+        self.model.connect("clicked", self.model_menu)
         titles.add(self.model)
         self.status = label("status")
         self.status.set_ellipsize(Pango.EllipsizeMode.END)
@@ -547,7 +550,7 @@ class Guide:
             return
         d = self.details
         d.session.set_text(clock(time.monotonic() - self.opened))
-        d.update(self.brain, BRAINS[self.brain][0].rstrip(" ⇄"), self.snapshot.get("usage"))
+        d.update(self.brain, BRAINS[self.brain][0].removesuffix(" ▾"), self.snapshot.get("usage"))
         if self.agents_panel.get_visible():
             d.usage.hide()
         d.show_full(self.full if self.line.get_visible() else "")
@@ -574,8 +577,18 @@ class Guide:
         self.detail = flat(text, 300) or (self.action if self.detail else "")
         self.update_line()
 
+    def update_left(self):
+        left, text = remaining(self.brain, self.snapshot.get("usage"))
+        if (left, text) != (self.left, self.left_text):
+            self.left, self.left_text = left, text
+            tip = f"Drag to move {NAME}"
+            self.handle.set_tooltip_text(f"{text}\n{tip}" if text else tip)
+            self.handle.get_accessible().set_name(text)
+            self.mark.queue_draw()
+
     def expire(self):
         """Take away what is over: the line of a finished task and text that has been read."""
+        self.update_left()
         now = time.monotonic()
         if self.pending or self.dictating:
             self.detail_until = now + LINGER
@@ -908,6 +921,8 @@ class Guide:
         self.refresh()
 
     def refresh(self, error=False):
+        if self.apply_guide_model():
+            self.ensure_worker()
         if self.paced not in (None, self.standby):
             self.paced = self.standby
             with suppress(ProcessLookupError):
@@ -1009,6 +1024,7 @@ class Guide:
         self.refresh(True)
 
     def ensure_worker(self):
+        self.apply_guide_model()
         if self.worker and self.worker.poll() is None:
             return
         if not self.brains:
@@ -1076,6 +1092,7 @@ class Guide:
             self.judged(ev["n"], ev["called"])
         elif "spent" in ev:
             self.details.spent(self.brain, ev["spent"])
+            self.crew.request({"op": "usage"}, self.got_usage)  # Read anew at most every 5 minutes.
             self.update_details()
         elif "unheard" in ev:
             # The task ended before these words reached it: they are a new request.
@@ -1192,27 +1209,73 @@ class Guide:
                 self.remote.ended(self.answered)
             self.refresh()
 
-    def model_switch(self):
-        self.cancel()
-        stop(self.worker)
-        self.worker = None
-        self.accepted = False
-        self.history.clear()
-        self.entry.set_text("")
-        self.brain = self.next_brain()
-        PREFERENCE.write_text(self.brain)
-        self.update_model()
-        self.ensure_worker()
+    def model_options(self):
+        agents = {model_preferences.AUTO: "Automatic"}
+        agents.update((key, model[2]) for key, model in model_preferences.AGENT_MODELS.items())
+        chosen = model_preferences.read(model_preferences.AGENT)
+        return dict(
+            guide=[dict(id=key, label=brain[0].removesuffix(" ▾")) for key, brain in BRAINS.items() if key in self.brains],
+            agent=[dict(id=key, label=label) for key, label in agents.items()],
+            guideSelected=self.next_model,
+            agentSelected=chosen if chosen in agents else model_preferences.AUTO,
+        )
+
+    def model_menu(self, button):
+        options = self.model_options()
+        if picker := getattr(self, "model_picker", None):
+            picker.destroy()
+        self.model_picker = Gtk.Menu()
+        self.model_picker.attach_to_widget(button)
+        for scope, label in (("guide", "Model"), ("agent", "Model for tasks")):
+            group = Gtk.MenuItem(label=label)
+            self.model_picker.append(group)
+            submenu = Gtk.Menu()
+            group.set_submenu(submenu)
+            for choice in options[scope]:
+                key = choice["id"]
+                item = Gtk.CheckMenuItem(label=choice["label"])
+                item.set_draw_as_radio(True)
+                item.set_active(key == options[scope + "Selected"])
+                item.connect("activate", lambda _, scope=scope, key=key: self.select_model(scope, key))
+                submenu.append(item)
+        self.model_picker.show_all()
+        self.model_picker.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, Gtk.get_current_event())
+
+    def select_model(self, scope, key):
+        if scope == "guide" and key in self.brains:
+            path = PREFERENCE
+        elif scope == "agent" and (key == model_preferences.AUTO or key in model_preferences.AGENT_MODELS):
+            path = model_preferences.AGENT
+        else:
+            self.report_error("That model is unavailable.")
+            return
+        try:
+            model_preferences.write(path, key)
+        except OSError:
+            self.report_error("Couldn't save the model choice.")
+            return
+        if scope == "guide":
+            self.next_model = key
+            self.update_model()
         self.refresh()
 
-    def next_brain(self):
-        names = self.brains or [self.brain]
-        return names[(names.index(self.brain) + 1) % len(names)] if self.brain in names else names[0]
+    def apply_guide_model(self):
+        if self.brain == self.next_model or self.pending or self.acting or self.dictating or self.judging:
+            return False
+        stop(self.worker)
+        self.worker = None
+        self.brain = self.next_model
+        self.history.clear()
+        self.update_model()
+        return True
 
     def update_model(self):
         title, _, hint = BRAINS[self.brain] if self.brains else ("No model", "", "")
         self.model.set_label(title)
-        self.model.set_tooltip_text("Switch to " + BRAINS[self.next_brain()][1])
+        tip = "Choose the model, also for tasks"
+        if self.brain != self.next_model:
+            tip = f"From the next request: {BRAINS[self.next_model][1]}"
+        self.model.set_tooltip_text(tip)
         self.entry.set_placeholder_text(hint)
         self.update_details()
 

@@ -58,12 +58,17 @@ def serve(c):
     else:
         assert hello["token"] == "secret", hello
         event(c, ev="welcome", laptop="fake", locked=False, challenge="Yw==")
-    sound = 0
+    sound, pictures = 0, []
     while True:
         kind, body = frame(c)
         if kind == b"A":
             sound += len(body)
             send(c, b"A", body)
+            continue
+        if kind == b"B":
+            n = struct.unpack(">H", body[:2])[0]
+            assert json.loads(body[2:2 + n]) == {"kind": "picture", "name": "a.jpg"}, body
+            pictures.append(body[2 + n:])
             continue
         m = json.loads(body)
         if m["op"] == "ping":
@@ -74,7 +79,9 @@ def serve(c):
             return
         elif m["op"] == "say":
             t = m["text"]
-            if t == "drop":
+            if t == "pictures":
+                event(c, ev="text", text=str([len(p) for p in pictures]), done=True)
+            elif t == "drop":
                 return
             elif t == "file":
                 file(c, {"kind": "file", "mime": "text/plain", "name": "../a/\u202e.no\ttes.md"}, bytes(range(256)) * 4000)

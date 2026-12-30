@@ -65,6 +65,19 @@ final class Link {
         return true;
     }
 
+    /** A file frame. Dropped like send() unless welcomed. */
+    void sendFile(Map<String, Object> header, byte[] data) {
+        Conn c = conn;
+        if (c == null || !c.welcomed) return;
+        byte[] head = Json.write(header).getBytes(StandardCharsets.UTF_8);
+        byte[] body = new byte[2 + head.length + data.length];
+        body[0] = (byte) (head.length >> 8);
+        body[1] = (byte) head.length;
+        System.arraycopy(head, 0, body, 2, head.length);
+        System.arraycopy(data, 0, body, 2 + head.length, data.length);
+        c.out.add(frame('B', body, body.length));
+    }
+
     void sendAudio(byte[] pcm, int length) {
         Conn c = conn;
         // a stalled network must not pile up sound without end

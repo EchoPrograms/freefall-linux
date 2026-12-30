@@ -120,6 +120,10 @@ public class LinkTest implements Link.Listener {
 
         t.event("got"); // a ping after silence
 
+        l.sendFile(Json.of("kind", "picture", "name", "a.jpg"), new byte[70000]);
+        say(l, "pictures");
+        check(Json.str(t.event("text"), "text").equals("[70000]"), "a picture goes before its message");
+
         say(l, "file");
         Object o = t.next();
         while (o instanceof Map) o = t.next();

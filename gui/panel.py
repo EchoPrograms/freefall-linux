@@ -86,6 +86,34 @@ def agent_line(a):
     return s
 
 
+def words(item, job):
+    """Name, meta and current line of an agent or command, for the panel and the phone."""
+    state = item.get("state", "working")
+    if job:
+        code = "" if state == "working" else f" · {state}" + (f", exit {item['code']}" if state == "failed" and item.get("code") is not None else "")
+        last = (str(item.get("output") or "").strip().splitlines() or [""])[-1]
+        return flat(item.get("command")), f"Command · {age(item)}{code}", flat(last)
+    threads = item.get("threads") or 1
+    meta = [item.get("label") or item.get("model"), item.get("effort"), age(item)]
+    meta += [f"{threads} threads"] * (threads > 1)
+    if state in ("done", "failed", "stopped"):
+        line = f"{state.title()} · {item['result']}" if item.get("result") else state.title()
+    else:
+        line = "Waiting for you" if item.get("requests") else item.get("activity") or state.title()
+    return flat(item.get("name") or item.get("id"), 80), " · ".join(str(m) for m in meta if m), flat(line)
+
+
+def tasks(snapshot):
+    """id -> (item, whether it is a command): open ones first, then the newest."""
+    items = {a["id"]: (a, False) for a in snapshot.get("agents") or []} | {j["id"]: (j, True) for j in snapshot.get("jobs") or []}
+    return dict(sorted(items.items(), key=lambda i: (i[1][0].get("state") not in OPEN, -(i[1][0].get("started") or 0))))
+
+
+def question(kind, text, options):
+    return (("Wants to: " if kind == "approval" else "Asks: ") + str(text)[:1500]
+            + ("\nOptions: " + " · ".join(options) if options else ""))
+
+
 def summary(snapshot):
     """What the model is told about the agents. "" when there are none."""
     agents, jobs = snapshot.get("agents") or [], snapshot.get("jobs") or []
@@ -312,23 +340,8 @@ class Row(Gtk.Box):
             self.mark.set_tooltip_text(state)
             for name in MARKS:
                 css(self.mark, name, name == state)
-        if self.job:
-            put(self.name, flat(item.get("command")))
-            code = "" if state == "working" else f" · {state}" + (f", exit {item['code']}" if state == "failed" and item.get("code") is not None else "")
-            put(self.meta, f"Command · {age(item)}{code}")
-            put(self.line, flat((str(item.get("output") or "").strip().splitlines() or [""])[-1]))
-        else:
-            put(self.name, flat(item.get("name") or item.get("id"), 80))
-            threads = item.get("threads") or 1
-            meta = [item.get("label") or item.get("model"), item.get("effort"), age(item)]
-            meta += [f"{threads} threads"] * (threads > 1)
-            put(self.meta, " · ".join(str(m) for m in meta if m))
-            requests = item.get("requests") or []
-            if state in ("done", "failed", "stopped"):
-                text = f"{state.title()} · {item['result']}" if item.get("result") else state.title()
-            else:
-                text = "Waiting for you" if requests else item.get("activity") or state.title()
-            put(self.line, flat(text))
+        for label, text in zip((self.name, self.meta, self.line), words(item, self.job)):
+            put(label, text)
         css(self.line, "bad", state == "failed")
         css(self.line, "ask", state == "waiting")
         ids = [
@@ -345,8 +358,7 @@ class Row(Gtk.Box):
         box = vbox(4)
         options = list(key[3])
         label = text_label("ask", wrap=True, select=True)
-        label.set_text(("Wants to: " if kind == "approval" else "Asks: ") + str(text)[:1500]
-                       + ("\nOptions: " + " · ".join(options) if options else ""))
+        label.set_text(question(kind, text, options))
         box.add(label)
 
         def answer(**data):
@@ -518,12 +530,10 @@ class Panel(Gtk.Box):
 
     def update(self, snapshot):
         agents, jobs = snapshot.get("agents") or [], snapshot.get("jobs") or []
-        items = {a["id"]: (a, False) for a in agents} | {j["id"]: (j, True) for j in jobs}
+        items = tasks(snapshot)
         for key in [k for k in self.rows if k not in items]:
             self.rows.pop(key).destroy()
-        order = sorted(items, key=lambda k: (items[k][0].get("state") not in OPEN, -(items[k][0].get("started") or 0)))
-        for i, key in enumerate(order):
-            item, job = items[key]
+        for i, (key, (item, job)) in enumerate(items.items()):
             if key not in self.rows:
                 self.rows[key] = Row(self, key, job)
                 self.list.add(self.rows[key])

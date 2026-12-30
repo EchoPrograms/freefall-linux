@@ -34,7 +34,7 @@ ADDRESS_EVERY, MAINS_EVERY, LID_EVERY, SUSPEND_AFTER, BAR_WAIT = 10, 5, 2, 10, 3
 LOCK_WAIT, UNLOCK_WAIT = 5, 3
 LIVE_EVERY, LIVE_AHEAD = 0.1, 2  # Seconds between pictures, and how many may be under way: more would only make them late.
 MAX_FRAME, HELLO_FRAME = 32 << 20, 16 << 10
-TO_BAR = ("mic", "say", "answer", "stop", "hush", "clear", "sound")
+TO_BAR = ("mic", "say", "answer", "stop", "hush", "clear", "sound", "tasks", "task", "tell", "model")
 OWN_EVENTS = ("welcome", "pair", "denied", "lock", "bar")
 LOCK_FIRST = "Unlock the laptop first, the code is shown there."
 kill = os.kill
@@ -491,7 +491,7 @@ class Daemon:
                 if self.marker.exists():
                     await self.lock()
                 return
-            elif kind == b"A" or (kind == b"J" and op in TO_BAR):
+            elif kind in (b"A", b"B") or (kind == b"J" and op in TO_BAR):
                 await self.to_bar(phone, kind, payload, op)
 
     async def left(self, phone):
@@ -564,10 +564,11 @@ class Daemon:
                 phone.bar.transport.abort()
             return
         if phone.bar_task.done():
-            if op not in ("mic", "say", "clear"):
+            if kind != b"B" and op not in ("mic", "say", "tell", "clear"):
                 return
             phone.bar_task = self.spawn(self.bar(phone))
-        if kind == b"J" and len(phone.pending) < 8:  # kept until the bar is there; sound is not
+        # Kept until the bar is there; sound is not. A message goes after its pictures, so a full list loses it before them.
+        if kind != b"A" and len(phone.pending) < 8:
             phone.pending.append(data)
 
     async def bar(self, phone):

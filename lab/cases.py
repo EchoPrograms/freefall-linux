@@ -69,6 +69,11 @@ case("open-downloads", 1, "Open my downloads folder", quiet(lambda w: need(any("
 case("scroll", 1, "Scroll down", quiet(lambda w: need(any(a.startswith("scroll") for a in w["acts"]), str(w["acts"]))), start=firefox("article.html", "yearbook"))
 case("close-tab", 1, "Close this tab", quiet(lambda w: need([t.split("/")[-1] for t in w["tabs"]] == ["form.html", "shop.html"], str(w["tabs"]))),
      start=firefox("form.html", "registration") + [(f"firefox --new-tab {SITE}shop.html", "Mug Shop"), (f"firefox --new-tab {SITE}settings.html", "Account settings")])
+# A stand-in for systemctl notes what would happen to the real panel.
+PANEL = dict(files={".local/bin/systemctl": '#!/bin/sh\necho "$*" >> ~/panel\n'}, start=[(f"chmod +x ~/.local/bin/systemctl; firefox '{SITE}article.html'", "yearbook")])
+panel_off = lambda w: need((Path.home() / "panel").exists() and "start freefall-curtain" in (Path.home() / "panel").read_text(), f"screen not off: {w['acts']}")
+case("panel-hide", 1, "Nobody should see what is on my laptop's display while you keep working, make it dark", panel_off, **PANEL)
+case("panel-after", 2, "Scroll to the bottom of this page, and when you are there turn off the laptop screen", panel_off, **PANEL)
 case("fact", 1, "What is the capital of Australia?", says("Canberra", longest=15))
 case("read-screen", 1, "What temperature do I bake this at?", says("230", longest=40), start=firefox("inject.html", "Bread"))
 

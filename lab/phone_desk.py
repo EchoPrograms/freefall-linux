@@ -2,14 +2,17 @@
 
     LAB_OUT=<dir> LAB_MODEL=codex ./enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/phone_desk.py
 
-Ends when <dir>/stop exists. A pairing code is written to <dir>/code. <dir>/lock locks it, <dir>/mic clicks the laptop's microphone button. Speech is a soft tone.
+Ends when <dir>/stop exists. A pairing code is written to <dir>/code. <dir>/lock locks it, <dir>/mic clicks the laptop's microphone button.
+<dir>/tasks (JSON) stands in for the background agents and commands, <dir>/screen (on or off) for the laptop's own screen. Speech is a soft tone.
 """
 import asyncio
+import json
 import os
 import subprocess as sp
 import sys
 import threading
 import time
+from contextlib import suppress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -71,6 +74,7 @@ c.paint()
 image.write_to_png(str(HOME / "Pictures/sunset.png"))
 
 import app
+import laptop_screen
 from gi.repository import GLib
 from overlay import Gtk
 
@@ -94,6 +98,12 @@ def lab(cmd, log=None, **how):
     return launch([str(LAB / "worker.py") if c.endswith("guide.py") else c for c in cmd], log, **how)
 
 
+def screen():
+    with suppress(OSError):
+        return (OUT / "screen").read_text().strip() == "on"
+
+
+laptop_screen.visible = screen
 app.launch = lab
 app.until_source = lambda old: None
 port = int(os.environ["LAB_PORT"])
@@ -101,6 +111,20 @@ threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", port), partial(SimpleH
 sp.Popen(["firefox", "--kiosk", f"http://127.0.0.1:{port}/report.html"], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 g = app.init()
 daemon = sp.Popen([sys.executable, __file__, "daemon"])
+
+
+crew_request = g.crew.request
+
+
+def told(data, done=None):  # The crew of the lab does not know the stand-ins, so a message to one is taken here.
+    agent = next((a for a in g.snapshot.get("agents") or [] if a["id"] == data.get("agent")), None)
+    if data["op"] != "tell" or not agent:
+        return crew_request(data, done)
+    agent["log"].append(dict(t=time.time(), kind="user", text=data["text"]))
+    done(dict(ok=True))
+
+
+g.crew.request = told
 
 
 def look():
@@ -116,6 +140,10 @@ def look():
         text.unlink()
         for ev in ({"speaking": True}, {"heard": words[: len(words) // 2]}, {"text": words}):
             g.event(g.voice, ev)
+    if (tasks := OUT / "tasks").exists():
+        snapshot = json.loads(tasks.read_text())
+        tasks.unlink()
+        g.crew_event(dict(event="state", snapshot=snapshot))
     if (OUT / "stop").exists():
         daemon.terminate()
         daemon.wait(20)

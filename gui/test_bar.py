@@ -15,6 +15,7 @@ os.environ["FREEFALL_CREW_SOCK"] = str(tmp / "crew.sock")
 
 import app
 import name
+from details import remaining
 from overlay import Gtk
 
 
@@ -136,6 +137,13 @@ def labels(widget):
 
 
 assert list(labels(d.usage)) == ["Codex Plus", "5h 88% left", "week 19% left"] and not d.note.get_visible()
+# The ring around the drop.
+g.update_left()
+assert g.left == {"5h": 88, "week": 19} and g.handle.get_tooltip_text().startswith("Codex usage\n5-hour: 88% left\nWeekly: 19% left\n")
+windows = [dict(name="5h", used=99.8, resets=50), dict(name="week", used=30), dict(name="week", model="haiku", used=60.4), dict(name="week", model="opus", used=90)]
+assert remaining("claude", dict(claude=dict(windows=windows)), 40)[0] == {"5h": 0, "week": 40}
+assert remaining("claude", dict(claude=dict(windows=windows)), 60)[0] == {"5h": 100, "week": 40}  # It was reset meanwhile.
+assert remaining("codex", dict(codex=dict(error="x"))) == remaining("codex", None) == ({}, "")
 g.brain = "claude"
 g.update_model()
 g.response(g.worker, dict(spent=dict(model="h", input=1000, cached=0, output=100, seconds=1, first=None)))
@@ -145,6 +153,8 @@ assert d.tokens.get_text().startswith("49.3k") and list(labels(d.usage)) == ["Cl
 g.brain = "local"
 g.update_model()
 assert d.note.get_text() == "Runs locally, no limit" and not d.usage.get_visible()
+g.update_left()
+assert g.left == {} and "left" not in g.handle.get_tooltip_text()
 g.brain = "codex"
 g.update_model()
 clock = d.session.get_text()
@@ -278,19 +288,14 @@ assert g.history[-2:] == [("user", "I'm late."), ("assistant", "Sent.")] and not
 hear(text="What time is it?")
 assert [m["op"] for m in sent()] == ["ask"]
 
-for end in (g.cancel, g.model_switch):
-    g.brain = "codex"
-    task("Message Bob")
-    worker(dictating=True)
-    hear(text="Half a message")
-    sent()
-    was = g.worker
-    g.ensure_worker = lambda: None
-    end()
-    assert not g.dictating and json.loads(was.stdin.getvalue().splitlines()[0])["op"] == "cancel"
-    g.worker = g.worker or running()
-    if end == g.cancel:
-        assert g.history[-2:] == [("user", "Half a message"), ("assistant", "Not sent.")]
+task("Message Bob")
+worker(dictating=True)
+hear(text="Half a message")
+sent()
+g.ensure_worker = lambda: None
+g.cancel()
+assert not g.dictating and sent()[0]["op"] == "cancel"
+assert g.history[-2:] == [("user", "Half a message"), ("assistant", "Not sent.")]
 task("Message Bob")
 worker(dictating=True)
 hear(text="Stop listening.")

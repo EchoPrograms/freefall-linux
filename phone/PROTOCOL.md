@@ -62,11 +62,17 @@ device) and the token. `key` is the public half of an EC P-256 key in the Androi
 
     {"op":"mic","on":true}         A frames follow until on:false. The bar may switch it off too, see state
     {"op":"say","text":"..."}      typed instead of spoken
+    B {"kind":"picture","mime":"image/jpeg","name":"IMG_1.jpg"}      a picture, sent just before the message that it belongs to
+    {"op":"say","text":"...","pictures":2}           with the last 2 pictures (at most 4; 0 or missing: none). text may be "" then
+    {"op":"tell","id":"...","text":"...","pictures":1}      a message to a background agent, with pictures as in say. A failure: error
     {"op":"answer","id":"...","yes":true}
     {"op":"stop"}                  stops the task and the speech, like the stop button
     {"op":"hush"}                  stops only the speech
     {"op":"clear"}                 a new conversation, without marks
+    {"op":"model","scope":"guide","id":"claude"}   save the next guide model. Use scope "agent" for background work
     {"op":"sound","on":true}       whether answers are spoken on the phone. On at the start
+    {"op":"tasks","on":true}       a screen with the background tasks is visible, on:false when it goes away. Off at the start
+    {"op":"task","id":"..."}       the task whose chat is open there, "" for none
     A frames
 
 sound, say and mic may include speechSpeed (integer percent, 75 to 200 in steps of 5, default 100).
@@ -76,11 +82,24 @@ mic on:true and say also bring the voice to the phone when it is at the laptop (
 
 ## Bar to phone (passed on)
 
-    {"ev":"state","status":"Listening","line":"open the report","model":"Codex Terra","name":"Freefall","mic":true,"standby":false,"busy":false,"here":false}
+    {"ev":"state","status":"Listening","line":"open the report","model":"Codex Terra","name":"Freefall","mic":true,"standby":false,"busy":false,"here":false,"working":1,"tasks":3,"screen":true}
           after connecting and whenever any of it changes. line: what it does right now, may be "". mic: whether the bar takes microphone sound.
           When it turns false, the phone stops recording (the user said "mute"). standby: after a while without talk, or when the user says
           "stop listening", only its name counts. The phone then sends A frames only while there is sound, 0.6 s before to 1.2 s after it.
           here: the user did not talk or type on the phone last, so it gives no notice of messages. Microphone, speech and marks are there. The phone still gets the words
+          working: background agents and commands that are starting or working. tasks: all of them. screen: whether the laptop's own
+          screen is lit, left out when that is unknown
+    {"ev":"tasks","items":[{"id":"a1","name":"Tidy notes","state":"working","meta":"Opus 5.6 · high · 2 min","line":"Reading files"}]}
+          only while asked for, whenever it changes. The agents and commands of the desktop panel, in its order and words. state:
+          starting, working, waiting, done, failed or stopped. For a command, name is the command
+    {"ev":"task","id":"a1","chat":[{"who":"user","text":"..."}]}      only the open one, whenever it changes. who: user, agent or output (the
+          last 3000 characters of a command). An agent: the request, the messages both ways, open questions, and the result at the end.
+          chat [] : there is no such task any more
+          What the user sent with pictures has one line "Picture from the user: <path>" for each at its end
+    {"ev":"models","guide":[{"id":"claude","label":"Claude Haiku"}],"agent":[{"id":"auto","label":"Automatic"}],"guideSelected":"claude","agentSelected":"auto"}
+          after connecting and when choices change. Options come from the bar. Selection applies to new work, so state.model can still show the guide model running now.
+    {"ev":"usage","fiveHour":50,"week":82,"text":"Codex usage\n5-hour: 50% left, resets 18:23\nWeekly: 82% left, resets Mon"}
+          percent left of the limits of the chosen model's provider, after connecting and on a change. null: not known, or no limit. text: the same in words, may be ""
     {"ev":"heard","text":"what the user is saying so far","final":false}      final:true: a finished request. Replaces the line that is not final
     {"ev":"text","text":"the answer so far","done":false}       streams: the whole text each time. done:true: it is complete. The next one is a new message
     {"ev":"ask","id":"...","text":"Delete the folder?"}         a yes or no question. Voice, typing or buttons can answer it
