@@ -4,6 +4,8 @@ import bisect
 import math
 import os
 import re
+import subprocess as sp
+import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -62,7 +64,8 @@ ACCENT = (1, 0.44, 0.21, 1)
 # Art without its own placement: a centred square, 70% of the screen height.
 AT = [0, 15, 100, 70]
 LAG = 0.5  # The pen is never further than this behind the model.
-CARD = 880  # The widest line of written text.
+CARD, BESIDE = 880, 460  # The widest line of written text, at the bottom and where it was given a place.
+CELL, EDGE = 10, 7  # To find free space: pixels to a cell, and the step in brightness (of 255) that is more than a plain surface.
 PACE, WRITING = 80, 2.5  # Characters per second, and the longest that a text may take to appear.
 MARKER = (1, 0.82, 0.1, 1)  # Highlights, when no colour is asked for.
 
@@ -609,6 +612,37 @@ def place(W, H, tw, th, target, taken):
     return min(boxes, key=overlap)
 
 
+def sums(flags, columns):
+    """The sum of every rectangle that starts at the top left, so that of any other takes four of them."""
+    out = [[0] * (columns + 1)]
+    for at in range(0, len(flags), columns):
+        row, total = [0], 0
+        for n, above in zip(flags[at : at + columns], out[-1][1:]):
+            total += n
+            row.append(total + above)
+        out.append(row)
+    return out
+
+
+def busy(ppm, old=None, hidden=None):
+    """Which cells of a small picture of the screen show something, as sums. A plain surface is free.
+    hidden: the cells under the last card, which are taken from the old sums."""
+    head = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", ppm)
+    W, H = int(head[1]), int(head[2])
+    green = ppm[head.end() + 1 :: 3]
+    flags = []
+    for y in range(H):
+        row = green[y * W : (y + 1) * W]
+        below = green[(y + 1) * W : (y + 2) * W] or row
+        flags += [abs(a - b) > EDGE or abs(a - c) > EDGE for a, b, c in zip(row, row[1:] + row[-1:], below)]
+    if hidden:
+        x0, y0, x1, y1 = hidden
+        for y in range(max(0, y0), min(H, y1)):
+            for x in range(max(0, x0), min(W, x1)):
+                flags[y * W + x] = bool(old and y + 1 < len(old) and x + 1 < len(old[0]) and old[y + 1][x + 1] - old[y][x + 1] - old[y + 1][x] + old[y][x])
+    return sums(flags, W)
+
+
 class Ink:
     def __init__(self, monitor):
         self.win = surface("freefall-ink", monitor)
@@ -634,10 +668,19 @@ class Ink:
         self.batch = None
         self.written = ""
         self.keep = False
+        self.at = None  # None: at the bottom. Else a middle (x, y) or what it stands beside (x, y, w, h), in parts of the window.
+        self.bar = None  # Gives the place of the bar, which would cover it.
+        self.output = None  # Gives the name of the display, if it may be looked at.
+        self.full = None  # Where the screen is full, see survey().
+        self.looking = False  # Until that is known, no card.
+        self.corner = None  # Of the card, and what that was chosen for.
+        self.usual = True  # It is where it always is.
+        self.chosen = None
+        self.area = None  # The place of its card, when all of it is written.
         self.since = None  # When the written text appeared.
         self.told = 0  # How many of its characters are on the screen.
         self.stepped = 0  # When that last grew.
-        self.box = self.fits = None  # The size of its card, on the way to the size it needs.
+        self.box = None  # The size of its card, without the edge.
         self.waiting = []  # [done, frame that painted it] until presented.
         self.turn = None
         self.snapshot = []
@@ -742,6 +785,13 @@ class Ink:
                 entry[0]()
         return False
 
+    def shown(self):
+        """How much of the text is on the screen: whole words, from the first one on."""
+        if self.ticking and self.told < len(self.written):
+            if word := re.compile(r"\s*\S+").match(self.written, int(self.told)):
+                return word.end()
+        return len(self.written)
+
     def grow(self, now):
         """Write on. Never far behind the model, and ahead of any reader."""
         if not self.written:
@@ -751,15 +801,18 @@ class Ink:
             if self.told >= len(self.written):
                 self.since = now  # The time to read it starts here.
         self.stepped = now
-        return self.told < len(self.written) or self.box != self.fits
+        return self.told < len(self.written)
 
     def tick(self, w, clock):
         now = time.monotonic()
+        before = self.shown()
         writing = self.grow(now)
         self.ticking = bool(self.strokes and now < self.strokes[-1].end) or writing
         W, H = w.get_allocated_width(), w.get_allocated_height()
-        if writing:
-            w.queue_draw_area((W - CARD) // 2 - 20, 0, CARD + 40, H)
+        if writing and not self.area:
+            w.queue_draw()
+        elif writing and self.shown() != before:
+            w.queue_draw_area(*self.area)
         live = [s for s in self.strokes[self.cached :] if s.start <= now]
         if not self.ticking or any(s.mark[2] for s in live):
             w.queue_draw()
@@ -879,10 +932,14 @@ class Ink:
         now = time.monotonic()
         if data.get("written"):
             self.keep = bool(data.get("keep"))
+            at = [n / s for n, s in zip(data["at"], size * 2)] if data.get("at") else None
+            if at != self.at:
+                self.at, repaint = at, True
             if data["written"] != self.written:
-                if not self.written:
-                    self.box = None
-                self.told = min(self.told, len(commonprefix([self.written, data["written"]])))
+                same = len(commonprefix([self.written, data["written"]]))
+                if not self.written or same < len(self.written) / 2:  # Another text.
+                    self.survey()
+                self.told = min(self.told, same)
                 self.written, self.since = data["written"], now
                 repaint = True
         pending = list(self.snapshot)
@@ -1011,42 +1068,95 @@ class Ink:
             PangoCairo.show_layout(c, layout)
 
     def card(self, c, W, H):
-        answer = self.written[:1600]
-        if self.ticking and self.told < len(answer):
-            word = re.compile(r"\s*\S+").match(answer, int(self.told))  # Whole words, from the first one on.
-            answer = answer[: word.end()] if word else answer
-        if answer:
-            layout = PangoCairo.create_layout(c)
-            layout.set_font_description(Pango.FontDescription("Sans Semi-Bold 16"))
-            layout.set_width(min(int(W * 0.74), CARD) * Pango.SCALE)
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_height(-5)
-            layout.set_ellipsize(Pango.EllipsizeMode.END)
-            layout.set_text(answer, -1)
-            self.fits = tuple(layout.get_pixel_size())
-            if not self.box or not self.ticking:
-                self.box = self.fits
-            else:  # A third of the way with every frame, so the card glides.
-                self.box = tuple(b if abs(b - a) < 2 else a + (b - a) / 3 for a, b in zip(self.box, self.fits))
-            tw, th = self.box
-            margin = max(64, H * 0.09)
+        if not self.written or self.looking:
+            return
+        layout = PangoCairo.create_layout(c)
+        layout.set_font_description(Pango.FontDescription("Sans Semi-Bold 16"))
+        layout.set_width(min(int(W * 0.74), BESIDE if self.at else CARD) * Pango.SCALE)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        layout.set_text(self.written[:1600], -1)
+        room = [n + more for n, more in zip(layout.get_pixel_size(), (38, 24))]  # Its place has room for all of it, so no word moves while it is written.
+        layout.set_text(self.written[: min(1600, self.shown())], -1)
+        self.box = layout.get_pixel_size()
+        w, h = self.box[0] + 38, self.box[1] + 24
+        x, y = self.spot(W, H, *room)
+        self.area = int(x) - 2, int(y) - 2, math.ceil(room[0]) + 4, math.ceil(room[1]) + 4
+        rounded(c, x, y, w, h, 15)
+        c.set_source_rgba(0.04, 0.05, 0.08, 0.89)
+        c.fill()
+        c.save()
+        rounded(c, x, y, w, h, 15)
+        c.clip()
+        c.move_to(x + 19, y + 12)
+        c.set_source_rgb(1, 1, 1)
+        PangoCairo.show_layout(c, layout)
+        c.restore()
 
-            def covered(y):
-                x0, x1 = (W - tw) / 2 - 19, (W + tw) / 2 + 19
-                boxes = (s.geometry(W, H)["marked"] for s in self.strokes)
-                return sum(
-                    a < x1 and u > x0 and b < y + th + 12 and v > y - 12
-                    for a, b, u, v in boxes
-                )
+    def survey(self):
+        """Look where the screen is free. The picture is small and stays in this process."""
+        output = self.output and not self.away and self.output()
+        self.chosen = None
+        if not output:
+            self.full = None
+            return
+        x, y, w, h = self.area or (0, 0, 0, 0)
+        hidden = self.written and self.area and (x // CELL, y // CELL, (x + w) // CELL + 1, (y + h) // CELL + 1)
+        look, old = object(), self.full
+        self.looking = look
 
-            y = min((H - th - margin, margin), key=covered)  # A tie: the bottom.
-            rounded(c, (W - tw) / 2 - 19, y - 12, tw + 38, th + 24, 15)
-            c.set_source_rgba(0.04, 0.05, 0.08, 0.89)
-            c.fill()
-            c.save()
-            rounded(c, (W - tw) / 2 - 19, y - 12, tw + 38, th + 24, 15)
-            c.clip()
-            c.move_to((W - tw) / 2, y)
-            c.set_source_rgb(1, 1, 1)
-            PangoCairo.show_layout(c, layout)
-            c.restore()
+        def grab():
+            full = None
+            with suppress(OSError, sp.SubprocessError, TypeError, ValueError):
+                cmd = ["grim", "-o", output, "-s", str(1 / CELL), "-t", "ppm", "-"]
+                full = busy(sp.run(cmd, capture_output=True, timeout=0.5, check=True).stdout, old, hidden)
+            GLib.idle_add(self.surveyed, look, full)
+
+        threading.Thread(target=grab, daemon=True).start()
+
+    def surveyed(self, look, full):
+        if self.looking is look:
+            self.looking, self.full, self.chosen = False, full, None
+            self.win.queue_draw()
+
+    def spot(self, W, H, w, h):
+        """The top left corner for the card: where it hides least, near its usual place or what it is about."""
+        at = self.at and [n * s for n, s in zip(self.at, (W, H, W, H))]
+        if at and len(at) == 2:  # Somebody wants it right there.
+            return max(6, min(W - w - 6, at[0] - w / 2)), max(6, min(H - h - 6, at[1] - h / 2))
+        keep = [s.geometry(W, H)["marked"] for s in self.strokes]
+        if self.bar:
+            keep.append(self.bar())
+        x0, y0, x1, y1 = near = (at[0], at[1], at[0] + at[2], at[1] + at[3]) if at else (0, 0, 0, 0)
+        if at:
+            keep.append(near)
+        key = W, H, w, h, near, keep
+        if self.chosen == key:
+            return self.corner
+        home = (W - w) / 2, H - h - max(64, H * 0.09) + 12
+        full = self.full
+        rows, columns = (len(full) - 1, len(full[0]) - 1) if full else (0, 0)
+
+        def cost(x, y):
+            hit = sum(max(0, min(x + w, u + 12) - max(x, a - 12)) * max(0, min(y + h, v + 12) - max(y, b - 12)) for a, b, u, v in keep)
+            hides = 0
+            if full:
+                a, b = int(x * columns / W), int(y * rows / H)
+                u, v = min(columns, math.ceil((x + w) * columns / W)), min(rows, math.ceil((y + h) * rows / H))
+                hides = (full[v][u] - full[b][u] - full[v][a] + full[b][a]) / max(1, (u - a) * (v - b))
+            if at:
+                far = math.hypot(max(x0 - x - w, x - x1, 0), max(y0 - y - h, y - y1, 0))
+            else:
+                far = math.hypot(x - home[0], y - home[1]) / 2
+            return 3 * bool(hit) + 9 * hit / (w * h) + 2 * hides + far / math.hypot(W, H)
+
+        right, low = max(6, W - w - 6), max(6, H - h - 6)
+        step = 2 * CELL
+        spots = [(x, y) for x in [*range(6, int(right), step), right] for y in [*range(6, int(low), step), low]]
+        usual = max(6, min(right, home[0])), max(6, min(low, home[1]))
+        best = min([usual, *spots], key=lambda s: cost(*s))
+        if self.chosen and self.chosen[4] == near:  # The text has grown: it only moves for a good reason.
+            now = usual if self.usual else (max(6, min(right, self.corner[0])), max(6, min(low, self.corner[1])))
+            if cost(*now) < cost(*best) + 0.3:
+                best = now
+        self.corner, self.chosen, self.usual = best, key, best == usual
+        return best

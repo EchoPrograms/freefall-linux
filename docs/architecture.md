@@ -9,6 +9,7 @@
       |- pw-cli, parec, paplay                 private echo canceller, record, play
     freefall-crew            gui/crew.py       background agents and commands; outlives the bar
     freefall-curtain.service gui/curtain       blacks out a built-in screen (Hyprland)
+    freefall-keyboard.service gui/curtain_keyboard.py  keeps an ASUS keyboard dark meanwhile
     freefall-phone.service   gui/phone.py      link to the Android app over Tailscale
 
 The bar talks to its worker over stdin and stdout (JSON lines), to the crew over `$XDG_RUNTIME_DIR/freefall-guide/crew.sock`,
@@ -18,11 +19,11 @@ and to the phone daemon over `phone.sock` there.
 
 | Area | Files |
 | --- | --- |
-| Bar | `app.py`, `overlay.py` (drawings, text), `details.py`, `panel.py` (agents), `captions.py`, `style.css` |
+| Bar | `app.py`, `overlay.py` (drawings, text), `tab.py` (the bar hidden), `padbox.py` (the notepad on screen), `details.py`, `panel.py` (agents), `captions.py`, `style.css` |
 | Desktop | `compositor.py` (Hyprland and Sway), `desktop.py` (input), `access.py` (accessibility tree), `launch_app.py`, `screens.py` (capture), `lockscreen.py`, `laptop_screen.py` |
 | Models | `guide.py`, `native.py` (Drive, on Freefall's session and brain), `claude_cli.py`, `npu.py`, `conversation.py`, `effort.py`, `fastvoice.py`, `spend.py`, `usage.py` |
-| Speech | `listen.py`, `speak.py`, `standby.py`, `name.py`, `dictate.py`, `ahead.py` (act while you speak) |
-| Skills | `abilities.py`, `shortcuts.py`, `memory.py`, `alexa.py`, `sketch.py`, `picture.py`, `textmark.py` (words on screen), `shell.py` (background commands) |
+| Speech | `listen.py`, `speak.py`, `standby.py`, `name.py`, `dictate.py`, `ahead.py` (act while you speak), `myvoice.py` and `onlyme.py` (only your voice) |
+| Skills | `abilities.py`, `shortcuts.py`, `memory.py`, `transcript.py` (the conversation), `notepad.py`, `alexa.py`, `sketch.py`, `picture.py`, `textmark.py` (words on screen), `shell.py` (background commands) |
 | Safety | `permission.py` (what asks first), with Freefall's gate |
 | Agents | `crew.py`, `workers.py` (Codex, Claude Code), `t3.py` (T3 Code), `agents.py` (the commands the model gives) |
 | Phone | `phone.py` (daemon), `remote.py` (inside the bar) |
@@ -33,11 +34,13 @@ Each file starts with a short description of what it does.
 
 - `squashfs-root/`: Freefall 0.3.2 from its AppImage. Its `freefall` package gives the session, parser, providers and gate.
 - `hypr/freefall-wayland`: virtual pointer and keyboard. `wtype` types text.
+- `voxlock/`: keeps your voice and removes the others. The code is here, `install.sh` downloads its models.
 - `.venv/`, `kokoro/`, `silero.gguf`, and Parakeet in the Hugging Face cache: speech.
 - `phone/`: the Android app and [the protocol](../phone/PROTOCOL.md).
 - `lab/`: a disposable desktop and the task suite.
 
 ## User data
 
-`~/.config/freefall/` holds settings, memory and taught commands. `~/.local/state/freefall/` holds agent state.
+`~/.config/freefall/` holds settings, memory and taught commands. `~/.local/state/freefall/` holds agent state, the
+conversation and the notepad.
 `~/Freefall/` holds what agents make. `~/.local/share/freefall-phone/` holds your app signing key.

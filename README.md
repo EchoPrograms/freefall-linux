@@ -64,18 +64,16 @@ A Claude or Codex agent works in the background while you do something else.
 
 - Remembers facts, wishes and new commands you teach it: "Remember that my notes are in Documents/notes."
 - Opens programs with your own key bindings, moves between windows and workspaces, runs commands.
-- Works from an Android phone, which becomes its microphone, speaker and screen.
+- Keeps drafts and notes on a [notepad](docs/guide.md#notepad), edits them as you talk, and pastes them where you say.
+- Goes on with a task that failed or was stopped when you say "continue", and remembers the last half hour of talk.
+- Can [listen only to you](docs/guide.md#only-listen-to-me): other voices are removed on your computer.
+- Works from an Android phone, which becomes its microphone, speaker and screen, or a control pad for the desktop.
+- Hides in a small tab at the side of the screen.
 - Has six voices, a speech speed setting and a name you can change.
 - Switches between Codex and Claude, or a local model on an AMD NPU.
-- Controls lights through Alexa.
+- Controls lights and plays music through Alexa.
 
 The [guide](docs/guide.md) describes all of it.
-
-## In the next update
-
-Finished, but not in this repository yet: a notepad for drafts, going on with a failed or stopped task, a conversation memory
-that outlasts a restart, listening only to your voice, hiding the bar, music on an Echo, and a phone control pad.
-[What is coming](docs/upcoming.md) describes them.
 
 ## Install
 
@@ -86,13 +84,16 @@ You need Hyprland or Sway on x86_64, a microphone, and the [Codex CLI](https://g
     cd freefall-linux
     ./install.sh
 
+Or download the [latest release](https://github.com/EchoPrograms/freefall-linux/releases/latest), unpack it and run its
+`install.sh`.
+
 Speech is recognised on your computer. The text of what you say and screenshots go to the model you choose. Freefall
 clicks and runs commands as you, and it can make mistakes. Read [installing and first start](docs/install.md) for tested
 systems, settings, privacy and safety.
 
 ## More
 
-[Guide](docs/guide.md) · [Next update](docs/upcoming.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
+[Guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
 [Third-party parts and licences](THIRD_PARTY.md)
 
 Built on [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) 0.3.2, with the input helper from

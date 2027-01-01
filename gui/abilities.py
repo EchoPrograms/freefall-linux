@@ -2,7 +2,7 @@
 
 "Slide over to the next desktop" means "next workspace" in any words. The model first picks one ability, then judges
 whether that alone is all the user asked for. Whatever it is not sure of goes to the main model as before.
-BASE never changes. What the main model learns for this user is kept in FILE and can trigger a shortcut, app, built-in action or checked Alexa light order, through the same safety gate as everything else.
+BASE never changes. What the main model learns for this user is kept in FILE and can trigger a shortcut, app, built-in action or checked Alexa order for lights or a song, through the same safety gate as everything else.
 """
 
 import asyncio
@@ -22,6 +22,7 @@ from name import CALL
 import alexa
 import compositor
 from ahead import HOLD, informational, steps
+from standby import ASKS
 
 MODEL = "d3:lite"
 SURE = 0.9  # 0.85 let 4% of tricky near misses through, 0.9 about 1%. See ../lab/ability_bench.py.
@@ -32,6 +33,7 @@ PANEL = str(Path(__file__).with_name("laptop_screen.py"))
 OTHER = "Anything else: a question, several steps, a named app, website, button or text, something to write, find, make or buy"
 # Offered only with a login for Alexa. What it does is the user's own sentence.
 LIGHTS = "house lights"
+MUSIC = "music on an echo"
 LIGHTS_WHEN = "Turn the lights or lamps in the house on or off, dim them, or change their brightness or colour"
 
 
@@ -82,6 +84,8 @@ BASE = {
 }
 # For the main model only: laptop_screen.request() has the plain orders, and the small model was never measured on these.
 PLANNED = {"screen off", "screen on"}
+# What can run next to a task on the screen without getting in its way.
+BESIDE = {LIGHTS, MUSIC, "volume up", "volume down", "mute", "play pause", "next track", "brightness up", "brightness down"}
 # These keys mean something else in other programs: ctrl+r searches the history of a shell, ctrl+z stops its program.
 BROWSER = {"new tab", "close tab", "reopen tab", "next tab", "previous tab", "back", "forward", "reload", "top", "bottom", "zoom in", "zoom out", "undo"}
 
@@ -141,7 +145,7 @@ def learned(*, writing=False):
 
 def problem(name, when, do):
     """Why this cannot be learned, or None."""
-    if name in BASE or name == LIGHTS:
+    if name in BASE or name in (LIGHTS, MUSIC):
         return f"{name} is built in and cannot be changed"
     if not re.fullmatch(r"[a-z0-9][\w -]{1,39}", name):
         return "the name is 2 to 40 letters in lower case"
@@ -150,9 +154,9 @@ def problem(name, when, do):
     if when.startswith("say: ") and (not simple(when[5:]) or plain(when[5:]) != name):
         return "use the same short, single request as the name and spoken phrase"
     if do.startswith("alexa "):
-        if when.startswith("say: ") and alexa.light(do[6:]):
+        if when.startswith("say: ") and (alexa.light(do[6:]) or alexa.song(do[6:]) or alexa.hush(do[6:])):
             return None
-        return "Alexa needs an exact say: phrase and one safe light command"
+        return "Alexa needs an exact say: phrase and one safe light command, play SONG on ECHO or stop the music on ECHO"
     if do.startswith("do ") and do[3:] in BASE and "{n}" not in str(BASE[do[3:]][1]):
         return None
     if m := re.fullmatch(r"press (\S+)", do):
@@ -160,7 +164,7 @@ def problem(name, when, do):
             return None if keys else "unknown key"
     elif re.fullmatch(r"open [\w .+'-]{1,60}", do):
         return None
-    return 'use press super+x, open Firefox, do volume up, or an exact Alexa light command'
+    return 'use press super+x, open Firefox, do volume up, or an exact Alexa light or song command'
 
 
 def learn(name, when=None, do=None):
@@ -228,6 +232,8 @@ def power(order):
 def exact(text):
     """Explicit phrases bypass the model. Normalize only equivalent light orders."""
     key = plain(called(text))
+    if alexa.song(called(text)) or alexa.hush(called(text)):  # Before simple(), which holds back "stop" and "Don't Stop Believin'".
+        return resolve(key, "alexa " + called(text))
     if not simple(key):
         return
     saved = learned()
@@ -247,6 +253,8 @@ def exact(text):
 
 def resolve(name, do):
     if do.startswith("alexa "):
+        if alexa.ready() and (alexa.song(do[6:]) or alexa.hush(do[6:])):  # First: "Blinding Lights" is a song.
+            return MUSIC, do[6:]
         if alexa.ready() and alexa.light(do[6:]):
             return LIGHTS, do[6:]
         return
@@ -299,11 +307,18 @@ class Abilities:
                 await self.server.wait()
         await self.http.aclose()
 
-    async def ask(self, text, **question):
-        state = f'The user says to their computer: "{text}"'
+    async def ask(self, text, state='The user says to their computer: "{}"', **question):
+        state = state.format(text)
         r = await self.http.post(self.url + "systemone", json=dict(state=state, questions=dict(q=question)))
         r.raise_for_status()
         return r.json()["answers"]["q"]
+
+    async def asks(self, text):
+        """How likely it is that something said in the room is meant for Freefall. 0 without the model."""
+        if not self.url:
+            return 0
+        a = await self.ask(text[:1500], 'The microphone of a computer with a voice assistant heard: "{}"', type="noul", instructions=ASKS)
+        return a["noul"]
 
     async def pick(self, text):
         """(name, what it does), or None."""

@@ -14,10 +14,11 @@ import ahead
 import dictate
 import native
 import standby
-from standby import called, dozes, request
+from standby import called, dozes, named, request
 
 for words in ("Jarvis", "Hey Jarvis", "Jarvis do this", "Jervis, do this", "Start listening again", "start listening again"):
     assert called(words), words
+assert named("Jervis, do this") and not named("Freefall, do this") and not named("Free form")
 assert not called("Freefall, do this") and not called("open Firefox")
 assert request("Hey Jarvis, do this") == "do this"
 assert dozes("Jarvis, stop listening")

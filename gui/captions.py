@@ -4,8 +4,8 @@ import json
 import re
 from contextlib import aclosing
 
-# Only explicit written answers, including positioned cards.
-_REPLY = re.compile(r'^\s*(?:ink\s+)?answer(?:\s+\d+\s+\d+)?\s+"((?:[^"\\]|\\.)*)')
+# Only explicit written answers, with the place of the card: X Y or X Y W H.
+_REPLY = re.compile(r'^\s*(?:ink\s+)?answer((?:[\s,]+\d+){4}|(?:[\s,]+\d+){2})?\s+"((?:[^"\\]|\\.)*)')
 
 
 class Captions:
@@ -27,10 +27,10 @@ class Captions:
                 match = _REPLY.match(line)
                 if match:
                     try:
-                        text = json.loads('"' + match[1] + '"')
+                        text = json.loads('"' + match[2] + '"')
                     except ValueError:
                         text = ""
                     if text.strip() and text != previous:
-                        self.preview(text[:900])
+                        self.preview(text[:900], [int(n) for n in re.findall(r"\d+", match[1] or "")] or None)
                         previous = text
                 yield delta

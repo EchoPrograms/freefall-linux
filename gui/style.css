@@ -15,6 +15,8 @@ window {background-color: transparent;}
 #panel button#mic.standby {background:#701c33; border-color:#a8596c;}
 #panel button#mic.standby:hover {background:#8a2340;}
 #panel button#mic.standby image {color:#e3bcc6;}
+#panel button#override.override {background:#8a5a00; border-color:#ffd166;}
+#panel button#override.override image {color:#ffd166;}
 #panel #name {font-weight:700; font-size:14px;}
 #panel #status {font-size:11px; color:#c1c5cf;}
 #panel #status.live {color:#7de4b4;}
@@ -112,6 +114,15 @@ window {background-color: transparent;}
 #panel #details #effort button {padding:1px 11px 1px 13px; min-height:27px; border-radius:8px; background:#2a2d36;}
 #panel #details #effort button:hover {background:#343844;}
 #panel #details #effort arrow {margin-left:14px; min-width:12px; color:#c5ccdc;}
+#panel #details button.voice {min-height:27px; border-radius:8px; background:#2a2d36;}
+#panel #details button.voice:hover {background:#343844;}
+#panel #details button.voice:disabled {background:none;}
+#panel #details switch {border:1px solid #555965; border-radius:14px; background:#262932; box-shadow:none;}
+#panel #details switch:checked {background:#50332b; border-color:#ff9c73;}
+#panel #details switch:disabled {background:none; border-color:#444650;}
+#panel #details switch slider {min-width:22px; min-height:22px; margin:1px; border:0; border-radius:12px; background:#8b91a3; box-shadow:none;}
+#panel #details switch:checked slider {background:#ff9c73;}
+#panel #details switch:disabled slider {background:#555965;}
 #panel button.utility {background:transparent; border-color:transparent; border-radius:8px; min-width:23px;}
 #panel button.utility image {color:#c0c4d0;}
 #panel button.utility:hover, #panel button.utility.active {background:#353944;}
@@ -119,3 +130,17 @@ window {background-color: transparent;}
 #panel button#close-bar:hover {background:#5b303d;}
 #panel button#close-bar:hover image {color:#ffafbc;}
 #panel button#agents-button {border-radius:8px; padding:0 7px; margin-right:3px;}
+/* The bar hidden at the side: flush with the edge of the screen. */
+#tab {background:#1d1f26; border:1px solid #454752; padding:5px 4px 7px;}
+#tab.right {border-right:0; border-radius:12px 0 0 12px;}
+#tab.override {background:#5c3d00; border-color:#ffd166;}
+#tab.left {border-left:0; border-radius:0 12px 12px 0;}
+#tab * {font-family:"Inter","DejaVu Sans"; font-size:10px; color:#d5d8e0; text-shadow:none; font-feature-settings:"tnum";}
+#tab #working.waiting * {color:#ffd166;}
+
+#pad {background:#1d1f26; border:1px solid #454752; border-radius:20px; padding:10px 14px 14px;}
+#pad * {font-family:"Inter","DejaVu Sans"; font-size:15px; color:#f3f4f7; text-shadow:none;}
+#pad label {font-weight:700;}
+#pad textview, #pad textview text {background:transparent;}
+#pad button {min-height:26px; min-width:26px; padding:0; border:1px solid #555965; border-radius:14px; background:#262932; box-shadow:none;}
+#pad button:hover {background:#383b45; border-color:#8b91a3;}

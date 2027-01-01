@@ -17,7 +17,7 @@ Young software. It grew on one Hyprland laptop and was then made to install else
 
 - Linux with Hyprland or Sway, PipeWire and a systemd user session.
 - A microphone.
-- About 1.3 GB of downloads and 1.8 GB of disk, plus system packages.
+- About 1.4 GB of downloads and 1.9 GB of disk, plus system packages.
 - A model to think with, and your own account for it: the [Codex CLI](https://github.com/openai/codex) signed in to
   ChatGPT (the default model), or [Claude Code](https://claude.com/claude-code). Their limits and prices apply.
   A local model on an AMD NPU (FastFlowLM) is optional.
@@ -59,6 +59,7 @@ Freefall fits itself to your system. Tell it, and it keeps it.
 | "Remember: super plus x brings up my notes board" | A new command. | `abilities.json` |
 | Open the arrow in the bar, type a name | The name that wakes it. | `guide-name` |
 | "Change your voice", or right-click the speaker | Heart, Bella, Emma, Michael, Puck, George. | `guide-voice` |
+| Press **Record** under the arrow and read the text | Only your voice is heard. | `my-voice-laptop.wav` |
 | The speech speed slider under the arrow | Faster or slower speech. | `guide-speech-speed` |
 | Click the model name, **Model** | Switch between the models you have installed. | `guide-model` |
 | Click the model name, **Model for tasks** | The model for new background agents. | `agent-model` |
@@ -84,9 +85,9 @@ updates an app with one signed by the same key. What the app does: [guide](guide
 | What | Goes to |
 | --- | --- |
 | Your voice | Nowhere. Recognised and spoken on your computer. |
-| The text of what you say, screenshots while you speak or while it works, recent conversation, your memory | The model you chose: OpenAI (Codex) or Anthropic (Claude). Nobody with the local model. |
+| The text of what you say, screenshots while you speak or while it works, recent conversation, your memory and notepad | The model you chose: OpenAI (Codex) or Anthropic (Claude). Nobody with the local model. |
 | Commands it wants to judge, and work you give to agents | Claude or Codex, also when the bar uses another model. |
-| Orders for lights, if you set up Alexa | Amazon. |
+| Orders for lights and music, if you set up Alexa | Amazon. |
 | Phone audio and screen, if you use the app | Your own computer, through Tailscale. |
 | Pictures you ask for by web address | That web server. |
 

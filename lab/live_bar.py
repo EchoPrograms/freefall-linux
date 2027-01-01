@@ -1,6 +1,6 @@
 """The real bar, overlay and worker together, with a real model. No sound, no microphone: finished sentences are handed to the bar.
 
-    LAB_OUT=<dir> LAB_MODEL=codex ./enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/live_bar.py marks|erase|instant|memory|pictures|lights|then|dictate|talk|run|text
+    LAB_OUT=<dir> LAB_MODEL=codex ./enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/live_bar.py marks|erase|instant|memory|notepad|pictures|lights|override|then|dictate|talk|run|text
 """
 
 import json
@@ -53,6 +53,11 @@ STEPS = {  # what is said (or a pause), and the picture taken after it
     "instant": ("report.html", [("Slide over to workspace 3 please", 5, "moved"), ("and back to the one on the left", 6, "back"), ("Reload this page.", 3, "reload"),
                                 ("Move this window to desktop two, go there and make it full screen", 8, "steps"),
                                 ("Remember this: with super plus x I bring up my notes board", 7, "learned"), ("could you show me the notes board", 3, "used")]),
+    "notepad": ("agent.html", [("Draft a message to my landlord that the kitchen tap is leaking and ask when he can come", 7, "draft"),
+                               ("Make it a bit friendlier and say I am home on Friday after three", 7, "edited"), ("Show me the notepad", 5, "shown"),
+                               ("Change Friday to Saturday", 6, "live"), ("Move it to the left side of the screen", 5, "moved"),
+                               ("Also start a shopping list with milk and eggs", 6, "list"), ("Paste the message to my landlord into the text box on this page, but don't send it", 9, "pasted"),
+                               ("Hide the notepad", 5, "hidden"), ("What is on my shopping list?", 6, "asked")]),
     # NEW is a new session: the conversation is gone, only memory.json stays.
     "memory": ("notice.html", [("My sister Anna has her birthday on the fourth of March by the way", 5, "fact"), ("Summarise this page in one sentence", 6, "page"),
                                ("It is really raining a lot today", 4, "chatter"), ("When I say my report I mean the page report.html on this same site, keep that in mind", 6, "how"),
@@ -67,12 +72,13 @@ STEPS = {  # what is said (or a pause), and the picture taken after it
     "lights": ("report.html", [("Turn off the living room lights", 1, "instant"), ("Turn off the lights in the kitchen and dim the bedroom lamp to thirty percent", 1, "two"),
                                ("Unlock the front door", 1, "asked"), ("No", 1, "no"), ("Tell Alexa to get me more paper towels", 1, "sale"),
                                ("Yes, order them with Alexa", 1, "insisted"), ("Turn on dark mode on this page", 1, "other")]),
+    "override": ("report.html", [("Unlock the front door", 1, "asks"), ("PRESS", 1, "done"), ("Unlock the front door again", 1, "again")]),
     "then": ("report.html", [("Scroll to the bottom of this page, open a new tab, and when that is finished go into standby mode", 14, "asleep"),
                              ("I told her that the weather is nice", 2, "ignored"), ("Freefall, close this tab", 8, "called")]),
     "text": ("report.html", [("Summarise this page in about fifty words", 9, "written")]),  # Pictures while it is written.
 }
 page, steps = STEPS[sys.argv[1]]
-if sys.argv[1] == "lights":
+if sys.argv[1] in ("lights", "override"):
     (Path.home() / ".config/freefall/alexa").mkdir(parents=True)
     (Path.home() / ".config/freefall/alexa/login.json").write_text("{}")
 if sys.argv[1] == "pictures":
@@ -142,11 +148,13 @@ def go():
     def play():
         while g.warming:
             time.sleep(0.2)
-        if sys.argv[1] in ("instant", "lights"):
+        if sys.argv[1] in ("instant", "lights", "override"):
             time.sleep(6)  # The decision model loads.
         for text, wait, name in steps:
             if text == "NEW":
                 GLib.idle_add(g.clear)
+            elif text == "PRESS":  # The button of the permission override, as the user does it.
+                GLib.idle_add(lambda: g.set_override(True) and None)
             elif text:
                 GLib.idle_add(lambda: g.event(g.voice, {"speaking": True}))
                 words = text.split()
@@ -155,7 +163,7 @@ def go():
                     GLib.idle_add(lambda t=" ".join(words[:i]): g.event(g.voice, {"heard": t}))
                 time.sleep(0.15)
                 GLib.idle_add(lambda t=text: g.event(g.voice, {"text": t}))
-            if sys.argv[1] in ("memory", "pictures", "lights") and text != "NEW":  # No picture in between is needed: go on when it is done.
+            if sys.argv[1] in ("memory", "notepad", "pictures", "lights", "override") and text != "NEW":  # No picture in between is needed: go on when it is done.
                 time.sleep(1)
                 end = time.time() + 12
                 while (g.pending or g.acting) and not g.confirmation and time.time() < end:
@@ -167,6 +175,8 @@ def go():
                 print(name, "| written:", g.ink.written[:80], "| marks", len(g.ink.strokes), "| line:", g.line.get_child().get_text()[:80], "| status:", g.status.get_text(), "| dictating", g.dictating, *([g.ink.inventory()] if sys.argv[1] == "pictures" else []))
         if (kept := Path.home() / ".config/freefall/memory.json").exists():
             print(kept.read_text())
+        for note in (Path.home() / ".local/state/freefall/notepad").glob("*.txt"):
+            print(f"{note.stem}: {note.read_text()!r}")
         print([s.get("sent") for s in sent if s.get("sent")][-1:])
         GLib.idle_add(Gtk.main_quit)
 

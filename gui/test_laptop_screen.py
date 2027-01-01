@@ -1,4 +1,5 @@
 """The words for the screen, whose input ends the blackout, and the level after hypridle dimmed in between. Touches no real screen."""
+import asyncio
 import os
 import sys
 import tempfile
@@ -30,6 +31,16 @@ desktop.mark_virtual_input()
 time.sleep(.15)
 assert not screen.virtual()
 
+
+async def release():
+    d = desktop.Desktop("eDP-1")
+    d.dev = await asyncio.create_subprocess_exec("cat", stdin=asyncio.subprocess.PIPE)
+    await d.release()
+
+
+asyncio.run(release())
+assert screen.virtual()  # Its keyboard and mouse went away: input for Hyprland, but not the user's.
+
 panel = ROOT / "card0-eDP-1/amdgpu_bl1"
 panel.mkdir(parents=True)
 (ROOT / "backlight").mkdir()
@@ -55,4 +66,13 @@ screen.brightness("off", maintain=True)
 assert level.read_text() == "0" and remembered.read_text() == "700"  # What brightnessctl -r puts back.
 screen.brightness("on")
 assert level.read_text() == "700" and not (screen.STATE / "brightness").exists()
+# Switched on, it is lit whatever put it out.
+(ROOT / "bin/systemctl").write_text(f"#!/bin/sh\necho systemctl $* >> {ROOT}/calls\n")
+(ROOT / "bin/systemctl").chmod(0o755)
+lit = []
+screen.unsupported, screen.compositor.run = lambda: None, lambda *a: lit.append(a)
+screen.brightness("off")
+screen.change("on")
+assert level.read_text() == "700" and lit == [("dpms", True)]
+assert (ROOT / "calls").read_text().splitlines() == ["systemctl --user stop freefall-curtain.service"]
 print("LAPTOP_SCREEN_OK")

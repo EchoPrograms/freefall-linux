@@ -145,7 +145,7 @@ def acks():
 wait(lambda: fake.ops("watch"))
 assert not g.agents_button.get_visible()
 g.send(op="ask")
-assert sent() == [dict(op="ask", agents="", fast=False)]
+assert sent() == [dict(op="ask", agents="", fast=False, override=False, pad="")]
 fake.snapshot["usage"] = usage
 fake.state()
 wait(lambda: g.snapshot.get("usage"))

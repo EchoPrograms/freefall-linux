@@ -1,6 +1,6 @@
 # Third-party parts
 
-This repository holds none of these binaries or models. `install.sh` and `phone/android/sdk.sh` download them from their
+This repository holds the VoxLock Python code ([voxlock/](voxlock/NOTICE)), and none of these binaries or models. `install.sh` and `phone/android/sdk.sh` download them from their
 publishers, and their licences apply to you.
 
 | Part | Version | Licence | Source |
@@ -10,6 +10,8 @@ publishers, and their licences apply to you.
 | Silero VAD (GGUF) | 6.2 | MIT | https://huggingface.co/handy-computer/silero-vad-v6.2-gguf |
 | Parakeet unified en 0.6b (GGUF, Q8_0) | revision 843b1b1 | NVIDIA Open Model License | https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf |
 | Kokoro 82M model and voices | model files 1.0 | Apache-2.0 | https://github.com/thewh1teagle/kokoro-onnx |
+| VoxLock: code and models | 1.4.0 | Apache-2.0 | https://github.com/arbazsiddiqui/voxlock |
+| WeSpeaker voice print (ResNet34-LM, trained on VoxCeleb) | revision 7829dca | code Apache-2.0, model as its publisher states | https://github.com/wenet-e2e/wespeaker |
 | kokoro-onnx | 0.7.0 | MIT | https://github.com/thewh1teagle/kokoro-onnx |
 | transcribe-cpp, transcribe-cpp-native | 0.6.0 | MIT | https://pypi.org/project/transcribe-cpp/ |
 | ONNX Runtime | 1.32.0 | MIT | https://github.com/microsoft/onnxruntime |
@@ -23,4 +25,5 @@ publishers, and their licences apply to you.
 The extracted Freefall AppImage carries further Python packages with their own licences. System packages (GTK,
 gtk-layer-shell, grim, wtype, PipeWire, Tesseract and others) come from your distribution.
 
-The MIT licence in [LICENSE](LICENSE) covers the code in this repository.
+The MIT licence in [LICENSE](LICENSE) covers the code in this repository, apart from `voxlock/`, which has
+[its own](voxlock/LICENSE).

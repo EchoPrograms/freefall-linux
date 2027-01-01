@@ -8,7 +8,7 @@ import android.text.method.LinkMovementMethod;
 import android.view.*;
 import android.widget.*;
 
-/** The few building blocks of both screens. */
+/** The few building blocks of the screens. */
 final class Ui {
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FILL = ViewGroup.LayoutParams.MATCH_PARENT;
 
@@ -128,6 +128,50 @@ final class Ui {
         b.setScaleType(ImageView.ScaleType.CENTER);
         b.setOnClickListener(click);
         return b;
+    }
+
+    /** A button that looks smaller than the 48 dp that it takes to touch. */
+    static Button chip(Context c, int label, View.OnClickListener click) {
+        Button b = button(c, label, click);
+        b.setTextSize(14);
+        shape(b, R.drawable.button);
+        return b;
+    }
+
+    private static void shape(Button b, int drawable) {
+        Context c = b.getContext();
+        b.setBackground(new InsetDrawable(c.getDrawable(drawable), 0, dp(c, 6), 0, dp(c, 6)));
+        b.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
+    }
+
+    /** The only sender of override on: nothing but a press of this button may do that. */
+    static Button override(Context c, Session session) {
+        Button b = chip(c, R.string.override, v -> session.send(Json.of("op", "override", "on", !session.override)));
+        b.setFilterTouchesWhenObscured(true);
+        b.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_shield, 0, 0, 0);
+        b.setCompoundDrawablePadding(dp(c, 6));
+        overridden(b, false);
+        return b;
+    }
+
+    static void overridden(Button b, boolean on) {
+        Context c = b.getContext();
+        if (b.getTag() instanceof Boolean was && was == on) return;
+        b.setTag(on);
+        b.setText(on ? R.string.override_on : R.string.override);
+        shape(b, on ? R.drawable.button_override : R.drawable.button);
+        if (on) b.setTextColor(c.getColor(R.color.override_text));
+        else b.setTextColor(c.getColorStateList(R.color.button_text));
+        b.setCompoundDrawableTintList(b.getTextColors());
+    }
+
+    /** The screen button, its words and what a press does. */
+    static void screenButton(Button b, Boolean screen) {
+        boolean on = !Boolean.FALSE.equals(screen);
+        b.setCompoundDrawablesRelativeWithIntrinsicBounds(on ? R.drawable.ic_screen : R.drawable.ic_screen_off, 0, 0, 0);
+        b.setCompoundDrawableTintList(b.getTextColors());
+        set(b, b.getContext().getString(on ? R.string.screen_on : R.string.screen_off));
+        b.setContentDescription(b.getContext().getString(on ? R.string.screen_turn_off : R.string.screen_turn_on));
     }
 
     /** Edge to edge is enforced: keep clear of the system bars, the cutout and the keyboard. */

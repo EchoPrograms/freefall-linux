@@ -245,17 +245,68 @@ class TextMarks(unittest.TestCase):
         self.assertFalse(a < x1 and u > x0 and b < y1 and v > y0)
 
     def test_card_moves_off_marks(self):
-        for on, top in (([900, 1040, 80, 13], True), ([900, 300, 80, 13], False)):
+        for on, moved in (([900, 1040, 80, 13], True), ([900, 300, 80, 13], False)):
             screen = ink()
             screen.show(dict(id=1, ink=[mark("highlight", on)], size=[1920, 1200], written="hi"))
-            out, real = [], overlay.rounded
-            overlay.rounded = lambda c, x, y, w, h, r: out.append(y)
-            try:
-                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 1200)
-                screen.card(cairo.Context(surface), 1920, 1200)
-            finally:
-                overlay.rounded = real
-            self.assertEqual(out[0] < 200, top)
+            x, y = screen.spot(1920, 1200, 200, 50)
+            self.assertEqual((x, y) != (860, 1200 - 50 - 96), moved)
+            self.assertGreater(y, 800)  # No further than it must.
+            a, b, u, v = geometry(mark("highlight", on))["marked"]
+            self.assertFalse(a < x + 200 and u > x and b < y + 50 and v > y)
+
+    def test_card_fits_what_is_written(self):
+        screen, c, now = ink(), cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 1200)), 100.0
+        painted, corners, real, clock = [], [], overlay.rounded, overlay.time.monotonic
+        show = overlay.PangoCairo.show_layout
+        overlay.rounded = lambda c, x, y, w, h, r: (painted.append((w - 38, h - 24)), corners.append((x, y)), real(c, x, y, w, h, r))
+        overlay.PangoCairo.show_layout = lambda c, l: sizes.append(l.get_pixel_size())
+        overlay.time.monotonic, sizes = lambda: now, []
+        try:
+            screen.show(dict(id=1, written="Some words that go on for a while. " * 12))
+            going = True
+            while going:
+                screen.card(c, 1920, 1200)
+                now += 1 / 60
+                going = screen.tick(screen.win, None)
+            screen.card(c, 1920, 1200)
+        finally:
+            overlay.rounded, overlay.PangoCairo.show_layout, overlay.time.monotonic = real, show, clock
+        boxes = painted[::2]
+        self.assertLess(boxes[0][0], 80)  # One word.
+        self.assertEqual(boxes[-1], sizes[-1])
+        self.assertGreater(len({h for _, h in boxes}), 4)  # Line by line.
+        self.assertEqual(boxes, sizes)  # Never any empty space.
+        self.assertEqual(len(set(corners)), 1)  # No word moves.
+
+    def test_card_finds_free_space(self):
+        def screenshot(*full):
+            """Text, as it looks in a small picture, in these cells: left, top, right, bottom."""
+            light = lambda x, y: 90 if (x + y) % 2 and any(a <= x < u and b <= y < v for a, b, u, v in full) else 30
+            return b"P6\n192 120\n255\n" + bytes(light(x, y) for y in range(120) for x in range(192) for _ in range(3))
+
+        def spot(size, *full, at=None, screen=None):
+            screen = screen or ink()
+            screen.at, screen.full = at and [n / s for n, s in zip(at, (1920, 1200) * 2)], overlay.busy(screenshot(*full))
+            x, y = screen.spot(1920, 1200, *size)
+            hides = sum(a * 10 < x + size[0] and u * 10 > x and b * 10 < y + size[1] and v * 10 > y for a, b, u, v in full)
+            return x, y, hides
+
+        self.assertEqual(spot((800, 100)), (560, 1004, 0))  # Nothing in the way: where it always is.
+        self.assertEqual(spot((800, 100), (0, 0, 192, 90)), (560, 1004, 0))
+        x, y, hides = spot((800, 100), (0, 80, 192, 120))
+        self.assertTrue(y > 600 and not hides, (x, y))
+        self.assertEqual(spot((400, 300), (0, 0, 140, 120))[2], 0)  # A free strip at the side.
+        button = [1000, 600, 100, 30]
+        x, y, hides = spot((400, 100), (0, 0, 192, 59), (0, 76, 192, 120), at=button)
+        self.assertTrue(not hides and (x >= 1100 or x + 400 <= 1000), (x, y))  # Beside it, in the free band.
+        # It keeps its place while the text grows.
+        screen = ink()
+        first = spot((300, 50), (0, 80, 192, 120), screen=screen)
+        self.assertEqual(spot((300, 110), (0, 80, 192, 120), screen=screen)[0], first[0])
+        # Under the last card is what was there before it, not the card.
+        before = overlay.busy(screenshot())
+        self.assertEqual(overlay.busy(screenshot((50, 50, 60, 60)), before, (49, 49, 61, 61))[-1][-1], 0)
+        self.assertGreater(overlay.busy(screenshot((50, 50, 60, 60)))[-1][-1], 90)
 
     def test_text_is_written_word_by_word(self):
         screen, surface = ink(), cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 1200)
@@ -283,6 +334,27 @@ class TextMarks(unittest.TestCase):
             self.assertTrue(b.startswith(a) and v >= w, (a, b))  # It only grows.
             self.assertTrue(whole.startswith(b) and (b + " ").count(" ") - (a + " ").count(" ") <= 1, (a, b))
         self.assertGreater(screen.since, 100.4)  # The time to read it counts from the last word.
+
+    def test_card_goes_where_it_was_sent(self):
+        def spot(at, bar=None):
+            screen = ink()
+            screen.show(dict(id=1, size=[960, 600], written="hi", at=at))
+            screen.bar = bar and (lambda: bar)
+            x, y = screen.spot(1920, 1200, 400, 100)
+            return x, y, x + 400, y + 100
+
+        self.assertEqual(spot([480, 300]), (760, 550, 1160, 650))
+        self.assertEqual(spot([959, 0]), (1514, 6, 1914, 106))  # All of it stays on the screen.
+        for x, y, w, h in ((450, 300, 60, 20), (0, 0, 100, 20), (900, 560, 60, 40), (100, 0, 50, 600)):
+            a, b, u, v = spot([x, y, w, h])
+            self.assertFalse(a < 2 * (x + w) and u > 2 * x and b < 2 * (y + h) and v > 2 * y, (x, y))
+            self.assertTrue(a >= 6 and b >= 6 and u <= 1914 and v <= 1194)
+        top = spot([450, 0, 60, 15], (660, 34, 1260, 81))
+        self.assertFalse(top[0] < 1260 and top[2] > 660 and top[1] < 81)  # Not under the bar.
+        screen = ink()
+        screen.show(dict(id=1, size=[960, 600], written="hi", at=[1, 1]))
+        screen.show(dict(id=2, written="Next."))
+        self.assertIsNone(screen.at)
 
 
 class Shown(Window):

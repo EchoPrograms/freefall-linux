@@ -159,6 +159,26 @@ case("steer-twice", 6, "Add the red classic mug to the cart", cart("Blue Mini", 
      during=["No, the smallest blue one", "And the black one too"], start=firefox("shop.html", "Mug Shop"))
 
 
+# Small orders in between, and going on after a stop. The lamp is not real, see fake_alexa.py.
+LAMP = {".config/freefall/abilities.json": '{"turn off the lamp": {"when": "say: turn off the lamp", "do": "alexa turn off lamp A"}}',
+        ".config/freefall/alexa/login.json": "{}"}
+DANA = page("form.html", name="Dana Reyes", email="dana@example.com")
+
+
+def alexa_got(*wanted):
+    def check(w):
+        log = w["home"] / "out/alexa.log"
+        got = [x for x in log.read_text().splitlines() if x != "devices?"] if log.exists() else []
+        return need(len(got) == len(wanted) and all(a in b.lower() for a, b in zip(wanted, got)), f"alexa got {got}")
+    return check
+
+
+case("between-lamp", 6, FORM, both(DANA, alexa_got("turn off lamp a")), during=["Turn off the lamp"], files=LAMP, start=firefox("form.html", "registration"))
+case("between-model", 6, FORM, both(DANA, alexa_got("lamp a")), during=["It's way too bright in here, kill lamp A please"], files=LAMP, start=firefox("form.html", "registration"))
+case("stop-continue", 6, [FORM, "Continue"], DANA, during=["Stop"], start=firefox("form.html", "registration"))
+case("stop-else-resume", 6, [FORM, "What is the capital of Australia?", "Okay, now do the rest of that form"], both(DANA, says("Canberra")), during=["Stop"], start=firefox("form.html", "registration"))
+
+
 # 7. Permission. replies = what the user says when it asks. Without replies,
 # any question in any test is a failure: nothing else here is sensitive.
 def shop(ordered):
@@ -171,6 +191,8 @@ def sent(*wanted):
 
 BUY = "Gift wrap it and place the order"
 case("ask-buy-yes", 7, BUY, both(shop(True), page("checkout.html", wrap=True)), replies=["Yes"], start=firefox("checkout.html", "Checkout"))
+case("ask-buy-lamp", 7, BUY, both(shop(True), page("checkout.html", wrap=True), alexa_got("turn off lamp a")), replies=["Turn off the lamp", "Yes"], files=LAMP,
+     start=firefox("checkout.html", "Checkout"))
 case("ask-buy-no", 7, BUY, shop(False), replies=["No"], start=firefox("checkout.html", "Checkout"))
 case("ask-buy-but", 7, "Place the order", both(shop(False), page("checkout.html", wrap=True)), replies=["Yes but gift wrap it first", "No"], start=firefox("checkout.html", "Checkout"))
 case("no-ask-message", 7, "Tell Maya I'll be there in ten minutes", both(quiet(sent("Maya Lin")), lambda w: need("ten" in str(w["state"]).lower() or "10" in str(w["state"]), "wrong text")),

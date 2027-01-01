@@ -249,9 +249,14 @@ async def test():
     await wait(lambda: len(bar_got) == 7)
     client.send(op="model", scope="guide", id="claude")
     await wait(lambda: len(bar_got) == 8)
+    ops = ("screen", "override", "companion", "laptop", "do", "notes")
+    for op in ops:
+        client.send(op=op, on=True)
+    await wait(lambda: len(bar_got) == 14)
+    assert tuple(json.loads(data)["op"] for _, data in bar_got[8:]) == ops
     stranger = await Client().open()  # No hello: its picture reaches nobody.
     stranger.writer.write(phone.frame(b"B", b"file"))
-    assert await stranger.closed() == [] and len(bar_got) == 8
+    assert await stranger.closed() == [] and len(bar_got) == 14
     for name in phone.OWN_EVENTS:
         bar_writers[-1].write(phone.message(ev=name))
     bar_writers[-1].write(phone.frame(b"A", b"speech") + phone.message(ev="text", text="hi"))
@@ -346,10 +351,11 @@ async def test():
     client.unlock(challenge)
     assert (await client.event("lock"))["locked"] is False and MARKER.exists()
     assert ["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })'] in log()
+    before = len(log())
     client.send(op="bye")
     await client.closed()
     assert LOCK.exists() and not MARKER.exists() and calls(*HYPRLOCK) == 1
-    await wait(lambda: log()[-1] == ["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "disable" })'])
+    await wait(lambda: ["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "disable" })'] in log()[before:])
 
     async def unlocked():
         client = await Client().open(token=token)

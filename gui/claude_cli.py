@@ -18,6 +18,7 @@ from pathlib import Path
 from freefall import providers
 from freefall.providers.base import ProviderError, StreamTiming
 from spend import spent
+from transcript import once
 
 MODEL = "claude-haiku-5-5"
 SPEC = "claude-cli:" + MODEL
@@ -46,7 +47,7 @@ class Worker:
         self.booted = False
         self.turns = 0
         self.stale = False  # An interrupted turn still has a result to read.
-        self.last = None
+        self.last = self.told = None
         self.model = MODEL
         self.call = None  # [sent, first token, interrupted] of the running turn.
 
@@ -205,6 +206,7 @@ class Claude:
                     + "\nCurrent request: "
                     + text
                 )
+            text, told = once(text, w.told)
             content = [
                 dict(
                     type="image",
@@ -214,7 +216,7 @@ class Claude:
             ]
             content.append(dict(type="text", text=text))
             reply = ""
-            w.last = None
+            w.last = w.told = None
             w.turns += 1
             finished = False
             try:
@@ -235,7 +237,7 @@ class Claude:
                             raise ProviderError(
                                 "Claude: " + str(ev.get("result") or "failed")[:180]
                             )
-                w.last = reply.strip()
+                w.last, w.told = reply.strip(), told
             except (ProviderError, OSError):
                 self.drop(system, w)
                 raise

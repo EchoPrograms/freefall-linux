@@ -4,8 +4,7 @@ Freefall is a bar that floats over your Hyprland or Sway desktop. Start it from 
 `~/.local/bin/freefall-gui`. It runs as the user unit `freefall-guide.service`. Closing the bar ends its worker.
 
 In this guide, ROOT means `~/.local/opt/freefall`, where `install.sh` puts everything. For installing, first start,
-privacy and safety see [install.md](install.md). Newer features whose code is not in this repository yet are in
-[upcoming.md](upcoming.md).
+privacy and safety see [install.md](install.md).
 
 ## Controls
 
@@ -15,11 +14,12 @@ privacy and safety see [install.md](install.md). Newer features whose code is no
   [integrations/README.md](../integrations/README.md).
 - Click the microphone to start listening. Wait for **Listening** and speak naturally.
 - Say "stop listening" or "mute for a second" for standby. The darker red microphone stays open. After 20 seconds without
-  a request it goes on standby by itself, also while it works. That standby ends when the work is done, when an agent or
-  a background command reports, or when something needs a yes or no. Standby you asked for lasts until you call it.
-  "Do this and that, and then go on standby" works too.
-- In standby, speech is transcribed on your computer. A local filter sends only likely wake phrases, including mentions
-  of the name, to the selected model as text to check what you meant. Other speech is ignored. Say "Freefall",
+  a request it goes on standby by itself, also while it works, and at once when you probably talk to somebody else. That
+  standby ends when the work is done, when an agent or a background command reports, or when something needs a yes or no.
+  Standby you asked for lasts until you call it. "Do this and that, and then go on standby" works too. See
+  [Waking it](#waking-it).
+- In standby, speech is transcribed on your computer. Likely wake phrases, and with an NPU also what sounds like a request
+  to it, go to the selected model as text to check what you meant. Other speech is not acted on. Say "Freefall",
   "start listening again" or "Freefall, open Firefox" to return. If the check fails, it stays on standby, or goes there
   if you may have asked it to sleep.
 - For a full mute, click the active microphone, or say "turn my microphone off". Current work goes on. The square stops
@@ -33,8 +33,8 @@ privacy and safety see [install.md](install.md). Newer features whose code is no
   answer appears. Successful desktop actions stay silent. Freefall only speaks text that is also on screen: answers and
   questions to you.
 - Click the model name for a menu. **Model** is the one you talk to: **Codex Terra**, **Claude Haiku** or **Qwen NPU**, as
-  far as they are installed. A request that is running ends first, and the new model starts with a fresh conversation. Kept
-  in `~/.config/freefall/guide-model`.
+  far as they are installed. A request that is running ends first. The new model gets the conversation too. Kept in
+  `~/.config/freefall/guide-model`.
 - **Model for tasks**, in the same menu, is the one for new background agents. **Automatic** goes by what is left of each
   subscription. A model you name in the request always wins. Kept in `~/.config/freefall/agent-model`.
 - The ring around the orange drop shows what is left of the subscription of the chosen model: the top half for the five
@@ -50,11 +50,51 @@ privacy and safety see [install.md](install.md). Newer features whose code is no
 - To give it another name, type it under **Name** and press Enter. The bar starts anew. The name is the word that wakes
   it, and only the new one works then. Everyday words cause false alarms, and unusual names are often misheard. It is
   kept in `~/.config/freefall/guide-name`. Empty the field to get Freefall back.
-- Drag the orange drop to move the bar. The arrow switches edges.
+- Drag the orange drop to move the bar. One arrow switches edges, the one next to the X [hides the bar](#hiding-the-bar).
 - Click the display button to switch screen sharing off before asking something. This stops voice and resets the
   conversation. Reopen Freefall on another monitor to share that one.
 - Written text goes away once there was time to read it. Questions stay longer. The model is told which of its text is
   still on screen, and can remove it earlier or keep it longer. The Clear button removes the conversation and drawings.
+- With screen sharing on, written text goes where it hides least. An answer about one thing on the screen stands beside
+  that thing. Or name a place: "tell me in the top left corner".
+
+## Waking it
+
+- The name wakes it at once, also in the middle of a sentence. Common misspellings of it by the speech recognition count
+  too. No model is needed for that.
+- After standby that began by itself, you can just ask, without the name. A decision model on the NPU judges the sentence
+  first, on your computer. What it takes for a request goes to the chosen model for a second check, with the last exchange
+  and what was heard in the last 5 minutes. Unless both are sure, nothing happens. Without that decision model only the
+  name and other wake phrases work.
+- After standby you asked for, you have to call it.
+- It goes on standby at once when you probably talk to somebody else, not only after 20 seconds.
+- Said a whole request before you noticed the standby? "Freefall, do what I just said."
+
+What is heard on standby is kept in memory only, for 30 minutes at most, and Clear erases it. Besides the check above, the
+last 5 minutes leave your computer only when a request points back to them, and older sentences only when the model asks for
+them because you mean something it does not know. While muted nothing is kept.
+
+## Only listen to me
+
+Open the arrow in the bar, press **Record** under **My voice** and read the text aloud. From then on other voices are removed
+before speech is recognised, all on your computer.
+
+- The switch **Only listen to me** turns it off, **Forget** deletes the recording.
+- Each microphone needs its own recording, the phone too.
+- The recording is kept in `~/.config/freefall`, readable by you only.
+- It is a convenience, not security: a recording of you could pass. It can also let others through or silence you now and
+  then. It uses VoxLock (Apache-2.0) and a voice print.
+
+## Hiding the bar
+
+The arrow next to the X, or "hide the bar", leaves only a small tab at the side of the screen. It shows the state (a turning
+arc: works, a dot: listens, two bars: standby, a ring: off, an exclamation mark: error), what is left of the usage, and how
+many agents work. Rest the pointer on it for session and tokens.
+
+![The tab while it works, listens, is on standby, is off, and after an error](media/tab.png)
+
+Drag it along the edge or to the other side. Click it or say "show the bar" to get the bar back. A question brings the bar
+back until it is answered.
 
 ## Requests and follow-ups
 
@@ -74,6 +114,40 @@ privacy and safety see [install.md](install.md). Newer features whose code is no
 - Simple greetings are answered locally.
 - Only with Qwen do questions in Drive run in Guide. Select Guide yourself for read-only work.
 
+## Going on with a task
+
+- Lights, music on an Echo, and the computer's volume and brightness change at once beside a running task, which does not
+  notice. That also works while it waits for a yes or no: the question stays open. Other small errands go through the
+  model, which then returns to the task.
+- A task that failed, was stopped, met its limit of turns or asked you something is kept for half an hour. "Continue", "try
+  again", "finish that", or your answer in any words goes on from there without repeating what worked. Other requests in
+  between leave it alone.
+- After a no to a question, going on asks again.
+- Closing the bar or changing the model forgets the unfinished task.
+
+## Permission override
+
+The open shield on the bar, and the same button in the phone app, stops all questions for permission. It is meant for a
+harmless task that keeps asking. **It covers payments, sending, deleting, background commands and the agents, so mind what
+runs.** If a question is open, pressing it answers yes.
+
+- Only a real press turns it on. Freefall cannot do that itself.
+- It goes off by the same button, when Freefall finds the task finished, and with every restart. The shield is yellow while
+  it is on.
+- What is refused without a question stays refused, such as buying through Alexa or commands that wreck the system.
+
+## Conversation memory
+
+Every request takes the conversation along: what you said, the answers, and the reports of agents, about half an hour of
+talk. So you can give feedback in pieces and then say "pass that on".
+
+- It outlasts a restart, another mode and another model, for a day, in `~/.local/state/freefall/conversation.json`, readable
+  by you only and without long numbers. A model you switch to gets it too.
+- Clear erases it, and so does switching screen sharing off or on.
+- Qwen has no room for it and gets the last six messages, shortened.
+
+This is separate from the [facts you ask it to remember](#teaching-it-your-system).
+
 ## Teaching it your system
 
 - **Memory.** Say "remember ...", or just mention something worth keeping. "Forget ..." removes it, and a correction
@@ -88,7 +162,7 @@ privacy and safety see [install.md](install.md). Newer features whose code is no
   file to forget.
 - **Your commands.** "Remember: super plus x brings up my notes board." It can add, change and forget such abilities.
   They are kept in `~/.config/freefall/abilities.json` and can only press one shortcut, open one app, run a built-in
-  action or send a checked Alexa light order, through the same safety checks.
+  action or send a checked Alexa order for lights or a song, through the same safety checks.
 
 ## Background agents
 
@@ -131,6 +205,21 @@ instead of to the reader ("make that shorter", "Freefall, scroll down"), it does
 "Send it" or "I'm ready" sends it. "Stop", "cancel" or "Freefall, stop" ends the dictation at once and leaves the text
 unsent. A sentence that ends in the middle ("... and") is waited for. Do not type in that field yourself meanwhile:
 Freefall corrects from the end and does not see your changes.
+
+## Notepad
+
+Say "draft a message to my landlord", "take notes" or "add that to my notes", and change it over as many requests as you
+like ("make the second sentence shorter").
+
+![The bar and the floating notepad with a message to a landlord, the changed day marked](media/notepad.png)
+
+- You do not see the notepad, and Freefall knows that: it reads the new part to you. "Show me the notepad" opens a floating
+  box that follows every edit and marks what changed. "Move it to the left", "hide it", or its X.
+- "Paste it here" or "put it into the chat" pastes the whole note through the clipboard, which holds it afterwards. It asks
+  wherever typing would ask, and sends nothing unless you say so.
+- Each note is a text file in `~/.local/state/freefall/notepad`, readable by you only, until you have it deleted. All notes
+  together hold 12,000 characters.
+- Every request gives the model all notes, so they go to the provider you chose. Not with Qwen.
 
 ## Marking and reading the screen
 
@@ -182,7 +271,7 @@ A running Drive task goes on while you talk. What you say decides what happens:
 ## Turning the laptop screen off (Hyprland only)
 
 "Turn off my laptop screen" blacks out the built-in screen while the computer keeps working, and "turn it on" brings it
-back. Any key or pointer movement does too. It needs a small helper that `install.sh` builds when a C compiler,
+back. Any key or pointer movement does too. On ASUS laptops the keyboard light goes off too. It needs a small helper that `install.sh` builds when a C compiler,
 `wayland-scanner`, the libwayland development files and `wayland-protocols` are installed.
 
 ## Instant abilities (optional, needs an AMD NPU)
@@ -203,7 +292,7 @@ spoken questions. Both listen on this computer only and stop when you switch awa
 to a cloud model. If your system XRT driver does not fit, a private copy can be put in `ROOT/xrt`; it applies to the
 model processes only. Without an NPU, leave this out.
 
-## Lights through Alexa (optional)
+## Lights and music through Alexa (optional)
 
 Freefall can switch, dim and colour the lights your Alexa knows. It sends Alexa the sentence you would say to an Echo
 ("turn off the kitchen lights"). Not with Qwen. Set it up once (this needs [uv](https://docs.astral.sh/uv/), as it wants
@@ -215,6 +304,11 @@ Python 3.13):
 
 - The login asks for your Amazon e-mail, password and the code of your authenticator app (two-step verification must be
   on), then which Echo carries out the orders. Restart Freefall afterwards.
+- "Play Thriller by Michael Jackson on the kitchen Echo" starts on that Echo from Spotify, without a model. Use the name from
+  the Alexa app; "my Echo Dot" is the one you chose at login. "Stop the music on the kitchen Echo" ends it.
+- It works in a command you teach: "When I say party time, tell Alexa to play Thriller on the kitchen Echo."
+- "Which lights are on?" or "is the hall lamp off?" reads the states from Alexa and changes nothing. Offline means that Alexa
+  cannot reach the device, so its state is unknown. Temperatures, locks and sensors are not read.
 - Orders for lights, fans, blinds, music and the like run at once. Locks, doors, alarms, heat, plugs and routines ask yes
   or no first.
 - Buying is blocked, also after a yes: only English orders that start like one for a device and hold no buying word are
@@ -241,12 +335,20 @@ Tailscale only.
 - Add up to 4 pictures to a message, or share them to Freefall from another app. They wait in the text field until you send.
 - **Tasks** lists the background agents and commands. Open one to read its messages and result, and write to an agent, also
   with pictures.
-- The line under the title also says whether the computer's built-in screen is on or off, when that is known.
 - The ring around the status dot shows the usage left, as in the bar. Tap it for the numbers.
 - The menu has the model, the model for tasks, a new conversation, the phone's own speech speed, and locking the computer.
 - The screen button shows the screen live, up to 10 pictures a second, while you talk or type. Tap it for the full screen,
   pinch to zoom. It is off until you switch it on, and pauses while the app is not in front. A busy screen needs up to
   2 MB a second.
+- **Companion mode**, in the menu, makes the phone a control pad while you sit at the computer: what Freefall says and does,
+  its questions, the computer's microphone, voice, volume, brightness, music, workspaces, windows and screen, the notepad,
+  the tasks, and what is left of both Codex and Claude. Microphone and voice stay at the computer, and the bar goes to the
+  side until you leave.
+- **Independent mode** has the same controls for use away from the computer: microphone and voice are on the phone, and the
+  live view shows the desktop above the buttons.
+- **Notepad**, in the menu, shows all notes and follows every edit. Not while the computer is locked.
+- Tap **Screen on** or **Screen off** under the title to switch the computer's built-in screen.
+- The microphone button goes on standby first. A tap on standby mutes, the next one listens again.
 - Outside the app, and with the phone's screen off, it stays connected: a notification mutes and unmutes the microphone
   and the voice, stops the work or disconnects. Answers and questions come as messages there, which you can answer by
   typing. The computer counts as in use until you disconnect, so it stays unlocked too. After 10 minutes without a
@@ -265,6 +367,9 @@ Tailscale only.
 - The service is `freefall-phone.service`, port 47615 on the Tailscale address, only for your own paired device.
   [phone/PROTOCOL.md](../phone/PROTOCOL.md) says what goes over the wire.
 
+<img src="media/phone-companion.png" alt="The buttons of companion mode: light, desktop, sound, music, microphone" width="270">
+<img src="media/phone-notepad.png" alt="The notepad on the phone with a shopping list" width="270">
+
 ## Data flow
 
 Audio stays on your computer. Kokoro 82M makes the speech on the CPU (about 600 MB of memory while the bar is open). A
@@ -274,7 +379,8 @@ The microphone stays on while it speaks, so nearby voices or loud playback may i
 
 With sharing on, the chosen display is sampled about every 300 ms while you speak and during screen tasks. Typed requests
 use a single capture. There is no window redaction. Frames, transcript and recent text history go to the selected
-provider. Samples are held in memory. Clear, or switch models, before discussing unrelated private things.
+provider. Samples are held in memory. Clear before discussing unrelated private things: another model gets the conversation
+too.
 
 - **Codex**: uses the ChatGPT provider of Freefall 0.3.2 and `~/.config/freefall/config.toml`, through one read-only
   Codex app-server and your Codex sign-in.

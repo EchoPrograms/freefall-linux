@@ -1,6 +1,7 @@
 package app.freefall.phone;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -54,7 +55,8 @@ final class Session implements Link.Listener {
     private final AtomicInteger fileCount = new AtomicInteger();
     /** The visible screen, told after every change. */
     Runnable ui;
-    Runnable tasksUi; // its own: the main screen stops, and clears ui, only after the tasks screen has started
+    // the other screens: the main one stops, and clears ui, only after the next one has started
+    final Set<Runnable> screens = new LinkedHashSet<>();
     final Set<Runnable> stageWatchers = new LinkedHashSet<>();
     private volatile Link link;
     private int started;
@@ -68,6 +70,7 @@ final class Session implements Link.Listener {
     int fiveHour = -1, week = -1; // percent left of the limits of the model's provider, -1: not known
     String usage = "";
     boolean standby; // the microphone is on, but only the name counts
+    private boolean resting; // standby was asked for, and the laptop has not answered
     boolean atLaptop; // the user talks or types there
     private boolean micLost;
     int working, tasks;
@@ -79,6 +82,17 @@ final class Session implements Link.Listener {
     List<List<String>> chat; // who and text of the open task; null: not told yet, empty: the task is gone
     String openTask = "";
     private boolean watching; // the tasks screen is visible
+
+    boolean override; // nothing asks for permission
+    record Note(String name, String text) {}
+    List<Note> notes; // null: not told yet
+    private boolean noting; // the notepad is visible
+    int notesClosed; // how often the assistant has closed it
+    private boolean companion, independent; // the phone is a control pad
+    Map<String, Object> pad = Map.of(); // what it knows of the laptop itself
+    record Plan(String name, int fiveHour, int week, String text) {}
+    List<Plan> plans = List.of();
+    String lastHeard = "", lastAnswer = "", lastError = ""; // what the control pad shows
 
     static final int PICTURES = 4; // of one message
     static final String PICTURE = "Picture from the user: "; // the line that the bar adds for each
@@ -133,7 +147,7 @@ final class Session implements Link.Listener {
 
     void changed() {
         if (ui != null) ui.run();
-        if (tasksUi != null) tasksUi.run();
+        for (Runnable r : List.copyOf(screens)) r.run();
         background(false);
     }
 
@@ -269,6 +283,40 @@ final class Session implements Link.Listener {
     private void forgetTasks() {
         taskList = null;
         chat = null;
+        notes = null;
+    }
+
+    void watchNotes(boolean on) {
+        noting = on;
+        send(Json.of("op", "notes", "on", on));
+    }
+
+    /** Voice and microphone are at the laptop from now on. Told before the phone's goes off, so that the laptop's goes on in its place. */
+    void enterCompanion(boolean phoneAudio) {
+        independent = phoneAudio;
+        companion = true;
+        if (!independent) micLost = false;
+        lastHeard = lastAnswer = lastError = "";
+        send(Json.of("op", "companion", "on", true, "independent", independent));
+        if (!independent) micOff();
+    }
+
+    void leaveCompanion() {
+        companion = independent = false;
+        noPad();
+        send(Json.of("op", "companion", "on", false));
+    }
+
+    private void noPad() {
+        pad = Map.of();
+        plans = List.of();
+    }
+
+    /** What the bar forgets with each connection. */
+    private void askAgain() {
+        if (watching) askTasks();
+        if (noting) watchNotes(true);
+        if (companion) send(Json.of("op", "companion", "on", true, "independent", independent));
     }
 
     void watchTasks(boolean on) {
@@ -406,6 +454,8 @@ final class Session implements Link.Listener {
         barUp = true;
         working = tasks = 0;
         screen = null;
+        override = false;
+        noPad();
         askId = null;
         openHeard = openAnswer = null;
         status = line = "";
@@ -451,6 +501,7 @@ final class Session implements Link.Listener {
     boolean micOn(Runnable failed) {
         if (link == null || !connected) return false;
         if (visible()) Background.start(context); // the permission may be new
+        resting = false;
         send(Json.of("op", "mic", "on", true, "speechSpeed", speechSpeed()));
         if (!openMic(failed)) {
             send(Json.of("op", "mic", "on", false));
@@ -478,6 +529,16 @@ final class Session implements Link.Listener {
 
     /** What would be a message from a person. */
     private void message(String text) { if (!visible() && !atLaptop && Background.running != null) Background.running.message(text); }
+
+    /** The microphone button while it is on: first standby, then off. A second tap mutes even if the laptop did not follow the first. */
+    void micDown() {
+        if (standby || resting || !connected) {
+            micOff();
+            return;
+        }
+        resting = true;
+        send(Json.of("op", "mic", "on", true, "standby", true)); // the laptop decides, its state comes back
+    }
 
     void micOff() {
         if (!sound.recording()) return;
@@ -520,8 +581,19 @@ final class Session implements Link.Listener {
         changed();
     }
 
-    private void say(String text, List<Picture> pictures) {
+    /** Typed on the control pad: keep the chosen audio route. */
+    boolean sayStay(String text) {
+        if (!connected || !barUp || text.isBlank()) return false;
+        say(text.trim(), List.of(), !independent);
+        changed();
+        return true;
+    }
+
+    private void say(String text, List<Picture> pictures) { say(text, pictures, false); }
+
+    private void say(String text, List<Picture> pictures, boolean stay) {
         Map<String, Object> m = Json.of("op", "say", "text", text, "speechSpeed", speechSpeed());
+        if (stay) m.put("stay", true);
         if (!pictures.isEmpty()) {
             sendPictures(pictures);
             m.put("pictures", pictures.size());
@@ -539,6 +611,8 @@ final class Session implements Link.Listener {
             Item i = add(Item.USER);
             i.text = typed = text;
             i.done = true;
+            lastHeard = text;
+            lastAnswer = lastError = "";
         }
         openHeard = spoken = null;
     }
@@ -574,6 +648,7 @@ final class Session implements Link.Listener {
         send(Json.of("op", "clear"));
         items.clear();
         openHeard = openAnswer = spoken = null;
+        lastHeard = lastAnswer = lastError = "";
         changed();
     }
 
@@ -586,7 +661,7 @@ final class Session implements Link.Listener {
 
     void error(String text) {
         Item i = add(Item.ERROR);
-        i.text = text;
+        i.text = lastError = text;
         i.done = true;
         changed();
     }
@@ -702,7 +777,7 @@ final class Session implements Link.Listener {
                 challenge = Json.str(m, "challenge");
                 sendSound();
                 askLive();
-                if (watching) askTasks();
+                askAgain();
                 if (Background.running != null) main.removeCallbacks(idle);
                 break;
             }
@@ -751,11 +826,13 @@ final class Session implements Link.Listener {
                     status = line = "";
                     working = tasks = 0;
                     screen = null;
+                    override = false;
+                    noPad();
                     back = ink = null;
                     stageChanged();
                 } else {
                     sendSound();
-                    if (watching) askTasks();
+                    askAgain();
                 }
                 break;
             case "state": {
@@ -769,6 +846,7 @@ final class Session implements Link.Listener {
                 working = m.get("working") instanceof Double n ? n.intValue() : 0;
                 tasks = m.get("tasks") instanceof Double n ? n.intValue() : 0;
                 screen = m.get("screen") instanceof Boolean b ? b : null;
+                override = Json.bool(m, "override");
                 if (took && !barMic) micOff(); // only when it turns false
                 atLaptop = Json.bool(m, "here");
                 if (atLaptop) micLost = false;
@@ -776,6 +854,7 @@ final class Session implements Link.Listener {
                 boolean rests = barMic && Json.bool(m, "standby");
                 if (rests != standby) {
                     standby = rests;
+                    resting = false;
                     if (sound.recording() && !openMic(this::micFailed)) {
                         micOff();
                         micFailed();
@@ -802,6 +881,7 @@ final class Session implements Link.Listener {
                     return;
                 }
                 if (openHeard == null) {
+                    lastAnswer = lastError = "";
                     boolean goesOn = spoken != null && SystemClock.elapsedRealtime() - spokenAt < PAUSE;
                     before = goesOn ? spoken.text + " " : "";
                     openHeard = spoken = goesOn ? spoken : add(Item.USER);
@@ -809,6 +889,7 @@ final class Session implements Link.Listener {
                 openHeard.text = before + text;
                 openHeard.done = fin || !before.isEmpty(); // else it would turn grey again
                 openHeard.version++;
+                lastHeard = openHeard.text;
                 if (fin) {
                     openHeard = null;
                     spokenAt = SystemClock.elapsedRealtime();
@@ -821,6 +902,7 @@ final class Session implements Link.Listener {
                 openAnswer.text = cut(Json.str(m, "text"), 100000);
                 openAnswer.done = Json.bool(m, "done");
                 openAnswer.version++;
+                lastAnswer = openAnswer.text;
                 if (openAnswer.done) {
                     message(openAnswer.text);
                     openAnswer = null;
@@ -862,6 +944,29 @@ final class Session implements Link.Listener {
                     chat.add(List.of(Json.str(o, "who"), cut(Json.str(o, "text"), 20000)));
                 for (Sent s : sent)
                     if (!s.shown && s.task.equals(openTask)) s.shown = times(s.text, s.pictures.size()) > s.before;
+                break;
+            case "companion":
+                pad = m;
+                break;
+            case "plans": {
+                List<Plan> told = new ArrayList<>();
+                for (Map<String, Object> o : objects(m.get("items"), 4))
+                    told.add(new Plan(cut(Json.str(o, "name"), 40), Json.percent(o, "fiveHour"), Json.percent(o, "week"),
+                            cut(Json.str(o, "text"), 300)));
+                plans = told;
+                break;
+            }
+            case "notes": {
+                List<Note> told = new ArrayList<>();
+                for (Map<String, Object> o : objects(m.get("items"), 200))
+                    told.add(new Note(cut(Json.str(o, "name"), 200), cut(Json.str(o, "text"), 100000)));
+                notes = told;
+                break;
+            }
+            case "notepad":
+                if (!Json.bool(m, "on")) notesClosed++;
+                else if (visible()) context.startActivity(new Intent(context, NotesActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
                 break;
             default:
                 return;

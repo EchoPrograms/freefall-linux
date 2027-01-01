@@ -2,6 +2,7 @@
 Description=Freefall OLED blackout on the normal desktop
 PartOf=graphical-session.target freefall-guide.service
 After=graphical-session.target
+Wants=freefall-keyboard.service
 
 [Service]
 Type=notify

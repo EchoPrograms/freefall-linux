@@ -22,14 +22,14 @@ systemctl --user disable --now freefall-phone.service > /dev/null 2>&1 || true
 for unit in freefall-guide freefall-curtain freefall-crew; do
     systemctl --user stop "$unit.service" > /dev/null 2>&1 || true
 done
-for unit in freefall-guide freefall-curtain freefall-phone; do
+for unit in freefall-guide freefall-curtain freefall-keyboard freefall-phone; do
     rm -f "${units:?}/${unit:?}.service" "${units:?}/${unit:?}.service.d/path.conf"
     rmdir "$units/$unit.service.d" 2> /dev/null || true
 done
 systemctl --user daemon-reload > /dev/null 2>&1 || true
 rm -f "${home:?}/.local/bin/freefall-gui" "${home:?}/.local/share/applications/freefall.desktop" "${home:?}/.local/share/icons/freefall.svg"
 
-for name in gui lab phone integrations squashfs-root .venv hypr/freefall-wayland hypr/wtype silero.gguf \
+for name in gui lab phone integrations voxlock squashfs-root .venv hypr/freefall-wayland hypr/wtype silero.gguf \
     kokoro/kokoro-v1.0.onnx kokoro/voices-v1.0.bin; do
     rm -rf "${root:?}/${name:?}"
 done
@@ -40,7 +40,8 @@ rmdir "$root/hypr" "$root/kokoro" "$root" 2> /dev/null || true
 rm -f "${snapshot:?}/parakeet-unified-en-0.6b-Q8_0.gguf"
 rmdir "$snapshot" "$hub/snapshots" "$hub" 2> /dev/null || true
 for name in Freefall-linux-x86_64.AppImage freefall-v0.18.1-linux-x86_64.tar.gz silero-vad-v6.2-F32.gguf \
-    parakeet-unified-en-0.6b-Q8_0.gguf kokoro-v1.0.onnx voices-v1.0.bin; do
+    parakeet-unified-en-0.6b-Q8_0.gguf kokoro-v1.0.onnx voices-v1.0.bin \
+    enroll.onnx chunk_int8.onnx wespeaker_en_voxceleb_resnet34_LM.onnx; do
     rm -f "${cache:?}/${name:?}" "${cache:?}/${name:?}.part"
 done
 rm -rf "${cache:?}/pip" "${cache:?}/android"

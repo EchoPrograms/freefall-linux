@@ -6,6 +6,7 @@ from pathlib import Path
 
 from overlay import Gtk, cairo, drop
 import effort
+import myvoice
 from name import DEFAULT, NAME, clean
 from panel import Panel, css, providers, put, text_label, vbox, when
 
@@ -22,6 +23,11 @@ def saved_speed():
     return 100
 
 
+READ = (
+    f'Read this aloud in your normal voice, in a quiet room: "Hey {NAME}, open my calendar and tell me what is '
+    'planned for today. Then write a short message to a friend, and play some quiet music while I work."'
+)
+RECORD = {"Record": "Record my voice", "Record again": "Record my voice again", "Cancel": "Cancel recording my voice"}
 PLANS = {"codex": "Codex", "claude": "Claude"}
 MODELS = {"codex": "terra", "claude": "haiku"}  # Claude has weekly windows for single models.
 
@@ -45,10 +51,12 @@ def remaining(brain, usage, now=None):
     return left, "\n".join([f"{PLANS[brain]} usage", *(words[n] for n in SPANS if n in words)]) if left else ""
 
 
-def ring(widget, c, left):
-    """The drop, in a ring of what is left: the top half for five hours, the bottom half for the week."""
-    size = 36
-    c.translate((widget.get_allocated_width() - size) / 2, (widget.get_allocated_height() - size) / 2)
+def ring(widget, c, left, middle=None):
+    """The drop or something else in a ring of what is left: the top half for five hours, the bottom half for the week."""
+    size, w, h = 36, widget.get_allocated_width(), widget.get_allocated_height()
+    scale = min(1, w / size, h / size)
+    c.translate((w - size * scale) / 2, (h - size * scale) / 2)
+    c.scale(scale, scale)
     c.set_line_width(3)
     c.set_line_cap(cairo.LINE_CAP_ROUND)
     gap = 0.16  # Between the halves, for the round ends too.
@@ -66,6 +74,9 @@ def ring(widget, c, left):
                 c.set_source_rgb(*color)
                 c.stroke()
     c.translate(size / 2, size / 2)
+    if middle:
+        middle(c)
+        return
     c.scale(0.8, 0.8)
     c.translate(-14.5, -14.5)  # The middle of the drop.
     drop(widget, c)
@@ -86,7 +97,7 @@ def clock(seconds):
 
 
 class Details(Gtk.Box):
-    def __init__(self, rename, keyboard):
+    def __init__(self, rename, keyboard, only=lambda on: None, record=lambda: None, forget=lambda: None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.set_name("details")
         self.full = text_label("command", wrap=True)
@@ -144,6 +155,31 @@ class Details(Gtk.Box):
         rate.connect("format-value", lambda _, step: f"{step / 20:.2f}×")
         rate.connect("value-changed", self.change_speed)
         self.row("Desktop speech speed", rate)
+        self.only = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.only.get_accessible().set_name("Only listen to me")
+        self.only.set_tooltip_text("Other voices are not heard. Needs a recording of yours.")
+        self.toggled = self.only.connect("notify::active", lambda *_: only(self.only.get_active()))
+        self.row("Only listen to me", self.only)
+        buttons = Gtk.Box(spacing=6)
+        self.forget = Gtk.Button(label="Forget")
+        self.forget.get_accessible().set_name("Forget my voice")
+        self.forget.connect("clicked", lambda *_: forget())
+        buttons.add(self.forget)
+        self.record = Gtk.Button(label="Record")
+        self.record.set_size_request(136, -1)
+        self.record.connect("clicked", lambda *_: record())
+        buttons.add(self.record)
+        for b in (self.forget, self.record):
+            b.get_style_context().add_class("voice")
+        self.voice_title = self.row("My voice", buttons).get_children()[0]
+        self.voice_note = text_label("meta", wrap=True)
+        self.voice_note.set_width_chars(40)
+        self.voice_note.set_max_width_chars(40)
+        self.settings.add(self.voice_note)
+        self.voice_bar = Gtk.ProgressBar()
+        self.voice_bar.get_accessible().set_name("How much of your voice is recorded")
+        self.settings.add(self.voice_bar)
+        self.voice_result, self.voice_mic = "", None  # What the last recording came to.
         self.add(self.settings)
         self.usage = vbox(3, "usage")
         self.add(self.usage)
@@ -155,6 +191,9 @@ class Details(Gtk.Box):
         self.show_all()
         self.scroll.hide()
         self.name_note.hide()
+        self.voice_note.hide()
+        self.voice_bar.hide()
+        self.forget.hide()
         self.hide()
         self.set_no_show_all(True)
 
@@ -164,6 +203,23 @@ class Details(Gtk.Box):
         row.pack_end(control, False, False, 0)
         self.settings.add(row)
         return row
+
+    def update_voice(self, mic, learning):
+        """A recording counts for one microphone."""
+        has = myvoice.recording(mic).exists()
+        with self.only.handler_block(self.toggled):
+            self.only.set_active(has and myvoice.enabled())
+        self.only.set_sensitive(has)
+        if mic != self.voice_mic:
+            self.voice_mic, self.voice_result = mic, ""
+        self.voice_title.set_text("My voice (phone)" if mic == "phone" else "My voice")
+        label = "Cancel" if learning else "Record again" if has else "Record"
+        self.record.set_label(label)
+        self.record.get_accessible().set_name(RECORD[label])
+        self.forget.set_visible(has)
+        self.forget.set_sensitive(not learning)
+        put(self.voice_note, READ if learning else self.voice_result)
+        self.voice_bar.set_visible(learning)
 
     def change_speed(self, rate):
         self.speech_speed = round(rate.get_value()) * 5

@@ -72,7 +72,7 @@ public class Background extends Service {
         if (!session.alive()) end();
         else if (MIC.equals(what)) {
             Runnable failed = () -> Toast.makeText(this, R.string.mic_failed, Toast.LENGTH_LONG).show();
-            if (session.sound.recording()) session.micOff();
+            if (session.sound.recording()) session.micDown();
             else if (!session.micOn(failed)) failed.run();
         } else if (STOP.equals(what)) session.halt();
         else if (VOICE.equals(what)) session.setSound(!session.soundOn());
@@ -196,7 +196,7 @@ public class Background extends Service {
 
     private Notification.Action micAction() {
         boolean on = session.sound.recording();
-        return action(on ? R.drawable.ic_mic_off : R.drawable.ic_mic, on ? R.string.mute : R.string.unmute,
+        return action(on ? R.drawable.ic_mic_off : R.drawable.ic_mic, !on ? R.string.unmute : session.standby ? R.string.mute : R.string.standby,
                 mayRecord(this) ? to(MIC) : open()); // only a screen can ask for the permission
     }
 

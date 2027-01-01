@@ -64,6 +64,7 @@ stop = app.stop
 app.stop = lambda p: None if isinstance(p, Worker) else stop(p)
 app.model_preferences.AGENT = tmp / "agent-model"
 app.STATE, app.PREFERENCE, app.VOICE_PREFERENCE, app.FAST = tmp, tmp / "model", tmp / "voice", tmp / "fast"
+app.TUCKED = tmp / "tucked"  # Not the real one.
 remote.GRACE = 1
 lock = [False]
 remote.locked = lambda: lock[0]
@@ -206,10 +207,23 @@ told = len(p.events)
 g.event(g.voice, {"text": "I will call the dentist tomorrow"})
 g.event(g.voice, {"text": "Freefall, what is next"})
 idle(0.2)
-assert not [e for e in p.events[told:] if e["ev"] == "heard"] and sent("called")[-1]["asleep"] is True
-g.judged(g.judgements, "listen")
-idle(0.2)
+assert [e["text"] for e in p.events[told:] if e["ev"] == "heard"] == ["what is next"]
 assert p.last("state")["standby"] is False
+p.say(op="mic", on=True, standby=True)  # Its button: first standby, then off, then on and awake again.
+idle(1, lambda: g.standby)
+idle(0.2)
+assert p.last("state")["mic"] is True and p.last("state")["standby"] is True and g.reader and not g.dozed
+p.say(op="mic", on=False)
+idle(1, lambda: not g.listening)
+idle(0.2)
+assert p.last("state")["mic"] is False
+p.say(op="mic", on=True, standby=True)  # Too late: it opens nothing.
+idle(0.3)
+assert not g.listening and not g.standby
+p.say(op="mic", on=True)
+idle(1, lambda: g.listening)
+idle(0.2)
+assert p.last("state")["mic"] is True and p.last("state")["standby"] is False
 p.say(op="mic", on=False)
 idle(1, lambda: not g.listening)
 idle(0.2)
@@ -304,6 +318,9 @@ assert state["here"] and not state["mic"] and state["status"] == "On the compute
 p.say(op="mic", on=False)  # The phone switches its own off, and what was still under way counts for nothing.
 p.link.sendall(remote.frame(b"A", b"\x07\x08" * 640))
 idle(0.3)
+p.say(op="mic", on=True, standby=True)
+idle(0.3)
+assert not g.standby and not g.remote.on
 assert g.listening and g.reader and b"\x07\x08\x07\x08" not in (tmp / "mic").read_bytes()
 g.event(g.voice, {"text": "What is new here"})
 idle(0.3)
@@ -408,6 +425,132 @@ told = len(p.events)
 g.snapshot, screen[0] = {}, True
 idle(1.4)
 assert [e["ev"] for e in p.events[told:] if e["ev"] in ("tasks", "task")] == [] and p.last("state")["screen"] is True
+
+# The laptop's own screen, switched from the phone.
+switched = []
+remote.laptop_screen.change = lambda action: (switched.append(action), screen.__setitem__(0, action == "on"))
+here = p.last("state")["here"]
+p.say(op="screen", on=False)
+idle(1, lambda: p.last("state")["screen"] is False)  # Sooner than the next look.
+p.say(op="screen", on=True)
+idle(1, lambda: p.last("state")["screen"] is True)
+assert switched == ["off", "on"] and p.last("state")["here"] == here
+
+
+def broken(action):
+    raise sp.CalledProcessError(1, "systemctl")
+
+
+remote.laptop_screen.change = broken
+p.say(op="screen", on=False)
+idle(1, lambda: "could not be switched" in p.last("error").get("text", ""))
+
+# The notepad: only while it is looked at, every edit, and nothing while locked.
+remote.notepad.FOLDER = tmp / "notepad"
+remote.notepad.change("Mail", "write", "Hi Bo")
+remote.notepad.change("List", "write", "milk")
+idle(0.3)
+assert not p.last("notes") and not g.remote.noting
+p.say(op="notes", on=True)
+idle(1, lambda: p.last("notes"))
+assert p.last("notes")["items"] == [dict(name="List", text="milk"), dict(name="Mail", text="Hi Bo")]
+remote.notepad.change("Mail", "add", "Bye")
+idle(1, lambda: p.last("notes")["items"][0] == dict(name="Mail", text="Hi Bo\nBye"))
+
+
+def pad():
+    """What the worker is told about the notepad that is in sight."""
+    g.send(op="steer", question="x")
+    return json.loads(g.worker.stdin.getvalue().splitlines()[-1])["pad"]
+
+
+note, was = dict(pad=dict(name="Mail", text="Hi Bo", show=True, at=None)), g.remote.here
+g.remote.here = True
+g.response(g.worker, note)
+assert g.pad.name == "Mail" and pad() == "*" and not p.last("notepad")
+g.response(g.worker, dict(pad=None))
+g.remote.here = False  # Away: it opens there and not here.
+g.response(g.worker, note)
+idle(1, lambda: p.last("notepad") == dict(ev="notepad", on=True))
+g.response(g.worker, dict(pad=None))
+idle(1, lambda: p.last("notepad") == dict(ev="notepad", on=False))
+assert not g.pad.name and pad() == "*"
+g.remote.noting = False
+assert pad() == ""
+g.remote.noting, g.remote.here = True, was
+lock[0] = True
+idle(2, lambda: p.last("notes")["items"] == [])
+lock[0] = False
+idle(2, lambda: len(p.last("notes")["items"]) == 2)
+p.say(op="notes", on=False)
+idle(0.3)
+assert not g.remote.noting
+
+# The control pad: voice and microphone at the laptop, the bar at the side, and buttons for what is here.
+did, sound_now = [], dict(volume=40, muted=False, playing="Song · Band", plays=True)
+remote.sp_run, remote.sounds = lambda cmd: did.append(cmd), lambda: dict(sound_now)
+g.snapshot = dict(usage=dict(codex=dict(windows=[dict(name="5h", used=30, resets=None)]), claude=dict(windows=[dict(name="5h", used=10, resets=None), dict(name="week", used=60, resets=None)])))
+at_laptop.append(True)
+p.say(op="mic", on=True)
+idle(2, lambda: g.remote.on and g.listening)
+assert not g.tucked
+p.say(op="companion", on=True)
+idle(2, lambda: p.last("companion") and p.last("plans"))
+idle(2, lambda: p.last("companion").get("volume") == 40)
+assert g.tucked and g.remote.here and g.listening and p.last("companion")["mic"] and p.last("companion")["playing"] == "Song · Band", p.last("companion")
+assert [(i["name"], i["fiveHour"], i["week"]) for i in p.last("plans")["items"]] == [("Codex", 70, None), ("Claude", 90, 40)], p.last("plans")
+p.say(op="laptop", mic="off")
+idle(1, lambda: p.last("companion")["mic"] is False)
+assert not g.listening and g.remote.here
+p.say(op="laptop", mic="on")
+idle(1, lambda: p.last("companion")["mic"])
+p.say(op="laptop", mic="standby")
+idle(1, lambda: p.last("companion")["standby"])
+p.say(op="laptop", mic="on")
+idle(1, lambda: not p.last("companion")["standby"])
+spoke = g.tts
+p.say(op="laptop", sound=not spoke)
+idle(1, lambda: p.last("companion")["sound"] is not spoke)
+p.say(op="laptop", sound=spoke)
+p.say(op="do", name="volume up")
+p.say(op="do", name="close window")  # Not one of its buttons.
+idle(1, lambda: did)
+idle(0.3)
+assert len(did) == 1 and did[0][0] == "wpctl", did
+lock[0] = True
+idle(1.3)
+p.say(op="do", name="next workspace")
+idle(1, lambda: "locked" in p.last("error").get("text", ""))
+lock[0] = False
+idle(1.3)
+heard, ask_was = [], g.ask
+g.ask = lambda text, **how: heard.append(text)
+p.say(op="say", text="What time is it?", stay=True)
+idle(1, lambda: heard)
+assert g.remote.here and g.listening
+g.ask = ask_was
+p.say(op="override", on=True)
+idle(1, lambda: p.last("state")["override"])
+assert g.override
+p.say(op="override", on=False)
+idle(1, lambda: not p.last("state")["override"])
+p.say(op="companion", on=False)
+idle(1, lambda: not g.tucked)
+g.tuck(True)  # Hidden by the user: it stays so.
+p.say(op="companion", on=True)
+idle(0.3)
+p.say(op="companion", on=False)
+idle(0.3)
+assert g.tucked and not g.remote.companion
+g.tuck(False)
+p.say(op="companion", on=True)
+idle(1, lambda: g.tucked)
+p.link.shutdown(socket.SHUT_RDWR)  # Gone without a word.
+idle(3, lambda: not g.tucked)
+g.mute()
+at_laptop.clear()
+p = Phone()
+idle(1, lambda: p.last("state"))
 
 # Pictures: our own copy without metadata, and the message waits for all of them.
 def photo(size=(3000, 1000), data=None):

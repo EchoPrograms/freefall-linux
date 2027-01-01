@@ -70,7 +70,7 @@ def visible():
         return None
 
 
-def put(device, target):
+def put(device, target, subsystem="backlight"):
     # User services have no logind session of their own.
     service = "org.freedesktop.login1"
     seat = subprocess.check_output([
@@ -79,7 +79,7 @@ def put(device, target):
     ], timeout=2)
     session = json.loads(seat)["data"][1]
     subprocess.run(["busctl", "call", service, session, service + ".Session",
-                    "SetBrightness", "ssu", "backlight", device.name, str(target)],
+                    "SetBrightness", "ssu", subsystem, device.name, str(target)],
                    check=True, timeout=2)
     for _ in range(25):
         if int((device / "brightness").read_text()) == target:
@@ -103,6 +103,16 @@ def brightness(action, *, maintain=False):
                 temp.write_text(str(current))
                 temp.replace(saved)
             target = 0
+        elif action in ("brightness up", "brightness down"):
+            if not current:
+                raise ValueError("Screen off")
+            # Match the fourth-power curve of the laptop keys, through the active login session.
+            step = .1 if action == "brightness up" else -.1
+            value = min(1, max(0, (current / maximum) ** .25 + step))
+            target = max(2, round(maximum * value ** 4))
+            if current != target:
+                put(device, target)
+            return
         elif action == "on":
             try:
                 target = int(saved.read_text())
@@ -149,7 +159,10 @@ def change(action):
     subprocess.run(["systemctl", "--user", "start" if action == "off" else "stop", UNIT],
                    check=True, timeout=12)
     if action == "on":
-        return brightness("on")
+        line = brightness("on")
+        # The idle timer or the lock may have switched the display off as well.
+        compositor.run("dpms", True)
+        return line
     return "Laptop screen blacked out. Touch the laptop to restore it."
 
 
@@ -194,8 +207,10 @@ def watch():
         while True:
             if select.select([helper.stdout], [], [], .04)[0]:
                 if helper.stdout.readline() != b"activity\n" or not virtual():
+                    print("Ended by input that is not Freefall's", flush=True)
                     return
             if snapshot(paths) != start:
+                print("Ended by the laptop's own keyboard, touchpad or touchscreen", flush=True)
                 return
             # Hypridle can apply its own dim level after a minute. Preserve the
             # original saved value and leave the normal lock policy intact.

@@ -17,4 +17,6 @@
     <color name="raised">#e6e7eb</color>
     <color name="live">#b3264a</color>
     <color name="live_border">#7d1230</color>
+    <color name="override_background">#8A5A00</color>
+    <color name="override_text">#FFD166</color>
 </resources>

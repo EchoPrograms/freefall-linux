@@ -43,6 +43,9 @@ async def main():
         assert parse_line(line, width=1000, height=1000).args == args, line
     for line in BAD:
         assert isinstance(parse_line(line, width=1000, height=1000), Rejected), line
+    assert parse_line("override off", width=9, height=9).verb == "override"
+    for line in ("override on", "override", "override off now"):  # Only the user's button does that.
+        assert isinstance(parse_line(line, width=9, height=9), Rejected), line
     for text, subject in DRAWS.items():
         assert guide.drawing(text) == subject, text
     assert guide.drawing("draw a box around it on the screen", local=True)

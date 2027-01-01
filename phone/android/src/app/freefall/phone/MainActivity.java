@@ -8,7 +8,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
-import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.hardware.biometrics.BiometricManager.Authenticators;
 import android.hardware.biometrics.BiometricPrompt;
@@ -19,8 +18,6 @@ import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
-import android.text.method.ScrollingMovementMethod;
-import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.text.util.Linkify;
@@ -59,15 +56,13 @@ public class MainActivity extends Activity {
     private Ring dot;
     private EditText host, code;
     private Composer composer;
-    private TextView setupNotice, hostLabel, codeLabel, title, status, notice, line, question;
-    private Button connect, again, cancel, no, yes;
+    private TextView setupNotice, hostLabel, codeLabel, title, status, notice, line;
+    private Button connect, again, cancel;
     private ImageButton voice, snapshot, live, mic;
     private ZoomView stage;
     private LinearLayout middle, conversation;
-    private View glance, screenMark;
-    private ImageView screenIcon;
-    private TextView screenText;
-    private Button taskEntry;
+    private View glance;
+    private Button screenButton, overrideButton;
     private ScrollView scroll;
 
     @Override protected void onCreate(Bundle saved) {
@@ -222,27 +217,10 @@ public class MainActivity extends Activity {
         line = oneLine(text(this, 13, R.color.secondary));
         l.addView(line);
 
-        LinearLayout ask = box(this, LinearLayout.VERTICAL);
-        ask.setBackgroundResource(R.drawable.field);
-        ask.setPadding(dp(this, 8), dp(this, 8), dp(this, 8), dp(this, 8));
-        question = text(this, 16, R.color.text);
-        question.setMaxLines(4);
-        question.setMovementMethod(new ScrollingMovementMethod());
-        question.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
-        LinearLayout answers = box(this, LinearLayout.HORIZONTAL);
-        no = button(this, R.string.no, v -> session.answer(false));
-        yes = button(this, R.string.yes, v -> session.answer(true));
-        yes.setBackgroundResource(R.drawable.button_main);
-        yes.setTextColor(getColor(R.color.on_accent));
-        answers.addView(no, lp(0, WRAP, 1));
-        LinearLayout.LayoutParams second = lp(0, WRAP, 1);
-        second.leftMargin = dp(this, 8);
-        answers.addView(yes, second);
-        ask.addView(question);
-        ask.addView(answers);
+        card = new Ask(this, session);
         LinearLayout.LayoutParams around = lp(FILL, WRAP, 0);
         around.setMargins(dp(this, 8), dp(this, 4), dp(this, 8), dp(this, 4));
-        l.addView(card = ask, around);
+        l.addView(card, around);
 
         composer = new Composer(this, session, R.string.type_hint, this::say, this::sendOrStop);
         composer.bind(session.draft);
@@ -262,28 +240,17 @@ public class MainActivity extends Activity {
 
     private void sendOrStop() { composer.update(session.connected, stops()); }
 
-    /** The background tasks and the laptop's screen, each only while it is known. */
+    /** What is used at a glance: the laptop's screen and the override. The rest is in the menu. */
     private View glanceRow() {
+        screenButton = chip(this, R.string.screen_on,
+                v -> session.send(Json.of("op", "screen", "on", Boolean.FALSE.equals(session.screen))));
+        overrideButton = override(this, session);
         LinearLayout row = box(this, LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(this, 48));
         row.setPadding(dp(this, 8), 0, dp(this, 8), 0);
-        taskEntry = button(this, R.string.tasks, v -> startActivity(new Intent(this, TasksActivity.class)));
-        taskEntry.setTextSize(14);
-        taskEntry.setBackground(new InsetDrawable(getDrawable(R.drawable.button), 0, dp(this, 6), 0, dp(this, 6)));
-        taskEntry.setPadding(dp(this, 16), dp(this, 10), dp(this, 16), dp(this, 10));
-        LinearLayout end = box(this, LinearLayout.HORIZONTAL);
-        end.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        screenIcon = new ImageView(this);
-        screenIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // the words say it
-        screenIcon.setImageTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.secondary)));
-        screenText = text(this, 14, R.color.secondary);
-        screenText.setPadding(dp(this, 8), dp(this, 4), dp(this, 4), dp(this, 4));
-        end.addView(screenIcon, lp(dp(this, 20), dp(this, 20), 0));
-        end.addView(screenText);
-        screenMark = end;
-        row.addView(taskEntry, lp(WRAP, WRAP, 0));
-        row.addView(end, lp(0, WRAP, 1));
+        LinearLayout.LayoutParams first = lp(0, WRAP, 1);
+        first.rightMargin = dp(this, 8);
+        row.addView(screenButton, first);
+        row.addView(overrideButton, lp(0, WRAP, 1));
         LinearLayout l = box(this, LinearLayout.VERTICAL);
         l.addView(row);
         l.addView(divider(this));
@@ -291,21 +258,11 @@ public class MainActivity extends Activity {
     }
 
     private void glances(boolean up) {
-        boolean has = up && session.tasks > 0, knows = up && session.screen != null;
-        if (has) {
-            SpannableStringBuilder s = new SpannableStringBuilder(getString(R.string.tasks)).append("  ");
-            int from = s.length();
-            s.append(session.working > 0 ? getString(R.string.tasks_working, session.working) : String.valueOf(session.tasks));
-            s.setSpan(new ForegroundColorSpan(getColor(R.color.secondary)), from, s.length(), 0);
-            if (!s.toString().contentEquals(taskEntry.getText())) taskEntry.setText(s);
-        }
-        if (knows) {
-            screenIcon.setImageResource(session.screen ? R.drawable.ic_screen : R.drawable.ic_screen_off);
-            set(screenText, getString(session.screen ? R.string.screen_on : R.string.screen_off));
-        }
-        taskEntry.setVisibility(has ? View.VISIBLE : View.INVISIBLE);
-        show(screenMark, knows);
-        show(glance, has || knows);
+        show(screenButton, up && session.screen != null);
+        screenButton(screenButton, session.screen);
+        overridden(overrideButton, session.override);
+        overrideButton.setEnabled(up && session.barUp);
+        show(glance, up);
     }
 
     /** Landscape is low: the stage goes beside the conversation. */
@@ -416,11 +373,7 @@ public class MainActivity extends Activity {
         set(line, session.line);
         show(line, !session.line.isEmpty() && session.askId == null); // the question has it too
 
-        if (session.askId != null) set(question, session.askText);
-        else set(question, "");
-        show(card, session.askId != null);
-        no.setEnabled(up && !session.answered);
-        yes.setEnabled(up && !session.answered);
+        ((Ask) card).update();
 
         boolean records = session.sound.recording();
         lit(mic, records && !session.standby);
@@ -436,7 +389,7 @@ public class MainActivity extends Activity {
         live.setContentDescription(getString(session.liveOn ? R.string.live_off : R.string.live_on));
         live.setTooltipText(live.getContentDescription());
         live.setEnabled(up);
-        mic.setContentDescription(getString(records ? R.string.mic_off : R.string.mic_on));
+        mic.setContentDescription(getString(!records ? R.string.mic_on : session.standby ? R.string.mic_off : R.string.mic_standby));
         mic.setTooltipText(mic.getContentDescription());
         snapshot.setEnabled(up);
         sendOrStop();
@@ -575,6 +528,12 @@ public class MainActivity extends Activity {
 
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
+        m.getMenu().add(0, 8, 0, R.string.companion_mode).setEnabled(session.connected);
+        m.getMenu().add(0, 11, 0, R.string.independent_mode).setEnabled(session.connected);
+        m.getMenu().add(0, 9, 0, R.string.notepad).setEnabled(session.connected);
+        String count = session.working > 0 ? getString(R.string.tasks_working, session.working) : String.valueOf(session.tasks);
+        m.getMenu().add(0, 10, 0, getString(R.string.tasks) + (session.tasks > 0 ? " (" + count + ")" : ""))
+                .setEnabled(session.connected);
         m.getMenu().add(0, 6, 0, R.string.guide_model)
                 .setEnabled(session.connected && session.barUp && !session.guideModels.isEmpty());
         m.getMenu().add(0, 7, 0, R.string.background_model)
@@ -590,6 +549,10 @@ public class MainActivity extends Activity {
                 case 2 -> speechSpeed();
                 case 6 -> modelPicker(true);
                 case 7 -> modelPicker(false);
+                case 8 -> startActivity(new Intent(this, CompanionActivity.class));
+                case 11 -> startActivity(new Intent(this, CompanionActivity.class).putExtra("independent", true));
+                case 9 -> startActivity(new Intent(this, NotesActivity.class));
+                case 10 -> startActivity(new Intent(this, TasksActivity.class));
                 case 3 -> session.send(Json.of("op", "lock"));
                 case 4 -> {
                     host.setText("");
@@ -615,7 +578,7 @@ public class MainActivity extends Activity {
     private void toast(CharSequence s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     private void toggleMic() {
-        if (session.sound.recording()) session.micOff();
+        if (session.sound.recording()) session.micDown();
         else if (!Background.mayRecord(this))
             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
         else if (!session.micOn(() -> toast(getString(R.string.mic_failed)))) toast(getString(R.string.mic_failed));

@@ -116,6 +116,13 @@ async def main():
                  "Turn on the lights and open YouTube"):
         assert await a.take(text) is None, text
 
+    a.ask = None  # A song on a named Echo asks no model.
+    assert await a.take("Freefall, play Blinding Lights on the Studio Dot.") == (abilities.MUSIC, "play Blinding Lights on the Studio Dot.")
+    abilities.FILE.unlink()  # The broken entry above blocks saving.
+    assert await a.take("Hey Freefall, stop the music on the Studio Dot.") == (abilities.MUSIC, "stop the music on the Studio Dot.")
+    assert abilities.teaching("When I say party time, tell Alexa to play Thriller on the Studio Dot") == "Ability party time saved."
+    assert await a.take("Party time!") == (abilities.MUSIC, "play Thriller on the Studio Dot")
+
     async def fails(text, **q):
         raise abilities.httpx.ConnectError("gone")
 

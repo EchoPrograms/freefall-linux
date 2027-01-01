@@ -3,7 +3,9 @@
 import compositor
 import json
 import laptop_screen
+import math
 import model_preferences
+import myvoice
 import os
 import re
 import shutil
@@ -14,19 +16,23 @@ import sys
 import threading
 import time
 import tomllib
+from collections import deque
 from contextlib import suppress
 from pathlib import Path
 
 from gi.repository import GLib
 
-from ahead import composes, informational, reply, stops, unfinished, while_working
-from details import Details, clock, remaining, ring
+from ahead import composes, errand, informational, reply, stops, unfinished, while_working
+from details import Details, clock, count, remaining, ring
 from name import CALL, NAME, save as save_name
 from overlay import Gdk, Gtk, Ink, Layer, Pango, surface
+from padbox import PadBox
 from panel import BUSY, OPEN, Crew, Panel, flat, option, summary, usage_text
 from remote import Remote
 from speak import RATE, VOICES, SpeechStream, pieces
-from standby import called, dozes, request
+from tab import Tab
+from standby import AROUND, LONGEST, NOT_ME, PAUSE, called, dozes, named, recall, refers, request, scene
+from transcript import EVENT, ME, USER, Transcript
 
 try:
     from gi.repository import GLibUnix
@@ -49,6 +55,7 @@ BRAINS = {
 }
 PREFERENCE = Path.home() / ".config/freefall/guide-model"
 VOICE_PREFERENCE = Path.home() / ".config/freefall/guide-voice"
+TUCKED = Path.home() / ".config/freefall/guide-tucked"  # There while the bar is hidden: side and height of its tab.
 FAST = Path.home() / ".config/freefall/guide-fast"  # Read by conversation.py.
 
 
@@ -134,12 +141,17 @@ MUTE = re.compile(
     r"(?:(?:mute|(?:turn|switch) off|disable) (?:the |my |your )?mic(?:rophone)?|"
     r"(?:turn|switch) (?:the |my |your )?mic(?:rophone)? off)(?:[ ,]+(?:please|now))*"
 )
+HIDE_BAR = re.compile(
+    rf"(?:please )?(?:(?:can|could|would) you )?(?:(hide|minimi[sz]e|collapse|shrink|tuck away)|show|expand|unfold|bring back|open) "
+    rf"(?:(?:(?:the|your|my) )?(?:{CALL} )?bar|yourself)(?: (?:away|again|to the side|please))*"
+)
 # Seconds. Written text goes once it was read, the line under the bar once the task is over.
 PER_WORD, MIN_READ, AFTER_READ, QUESTION = 0.35, 5, 3, 30
 LINGER = 4
 HOLD = 1.5  # For the rest of a sentence that cannot have ended.
 TICK = 0.2
 IDLE = 20  # Seconds without a request or work, then it goes on standby.
+STILL_READING = 1.5  # Seconds after learning in which speech is still the text being read aloud.
 DICTATING = "Say “send it” when it's ready."
 
 
@@ -202,8 +214,11 @@ class Guide:
         self.monitor, self.output = monitor()
         self.ink = Ink(self.monitor)
         self.win = surface("freefall-guide", self.monitor)
-        self.bottom = False
-        self.position()
+        self.ink.bar = self.covers
+        self.ink.output = lambda: self.sharing and self.output
+        self.pad = PadBox(self.monitor)
+        self.bottom, self.x, self.y = False, None, 34  # x: None in the middle.
+        self.tucked, self.side, self.tab_y = False, "right", None
         self.win.connect("delete-event", lambda *_: self.quit())
         self.win.connect("key-press-event", self.key)
         self.voice = self.reader = self.speech = self.echo = self.worker = None
@@ -222,12 +237,15 @@ class Guide:
         saved = VOICE_PREFERENCE.read_text().strip() if VOICE_PREFERENCE.exists() else ""
         self.speaker = saved if saved in VOICES else next(iter(VOICES))
         self.listening = self.pending = self.accepted = self.typing = False
+        self.override = False  # Nothing asks for permission. Never saved: a new bar asks again.
         self.tts = True
         self.sharing = True
         self.mode = "drive"
         self.confirmation = None
         self.action = None
-        self.history = []
+        self.history = []  # The last exchanges, for quick checks.
+        self.transcript = Transcript()  # All of it, for the prompts.
+        self.turn = 0  # Number of the request in it. Two in a row can share an epoch.
         self.epoch = 0
         self.partial = False
         self.snapshot = {}  # What crew last said.
@@ -249,12 +267,26 @@ class Guide:
         self.active = time.monotonic()  # When the user last wanted something, or was told something.
         self.dozed = False  # On standby by itself, so news ends it.
         self.slept = False  # It was muted while on standby: what it still hears is no request.
+        self.named = False  # The name woke it, and that sentence still goes on.
+        self.overheard = deque(maxlen=500)  # What was said on standby, as (time, text). Never written to a file.
+        self.murmur = []  # Said on standby without the name, since the last longer pause.
+        self.lull = None  # The timer of that pause.
+        self.guess = None  # Its number at the model and, once known, the model's word.
+        self.hearing = False  # Somebody speaks right now, on standby too.
+        self.rested = 0  # The last exchange before it went on standby.
+        self.said = ""  # The last sentence that was heard as a request.
         self.judging = None
         self.waiting_words = []
         self.judgements = 0
+        self.control = None  # Where the listener takes orders.
+        self.learning = None  # While the voice is recorded: how to leave the microphone, see learn_voice.
+        self.tail = 0  # Until then, what is heard is not a request.
+        self.unfiltered = False
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         self.panel.set_name("panel")
-        self.win.add(self.panel)
+        self.body = Gtk.Box()
+        self.win.add(self.body)
+        self.body.pack_start(self.panel, True, True, 0)
         row = Gtk.Box(spacing=4)
         self.panel.add(row)
         self.left, self.left_text = {}, ""  # Of the provider's limits. The phone shows it too.
@@ -263,6 +295,7 @@ class Guide:
         mark.connect("draw", lambda w, c: (ring(w, c, self.left), True)[1])
         handle = Gtk.EventBox()
         handle.set_visible_window(False)
+        handle.set_above_child(True)  # Else the drawing, which has a window of its own, takes the clicks.
         handle.add(mark)
         handle.set_tooltip_text(f"Drag to move {NAME}")
         self.handle = handle
@@ -323,13 +356,18 @@ class Guide:
         self.agents_button.add(content)
         content.show_all()
         self.agents_button.set_no_show_all(True)
+        self.allow = button("security-low", "", lambda: None)
+        self.allow.set_name("override")
+        # Not "clicked": Freefall's own pointer, and a click through accessibility, must not turn it on.
+        self.allow.connect("button-press-event", lambda w, e: e.button == 1 and not laptop_screen.virtual() and self.set_override(not self.override))
         self.abort = button(
             "media-playback-stop", "Stop the work and the microphone", self.abort_all
         )
         self.move = button("go-bottom", "Move bar to the other edge", self.relocate)
+        self.away = button("go-last", "Hide the bar at the side", lambda: self.tuck(True))
         self.more = button("pan-down", "Show details and settings", self.show_details)
         close = button("window-close", f"Close {NAME} and stop sharing", self.quit)
-        for tool in (self.more, self.move, close):
+        for tool in (self.more, self.move, self.away, close):
             style(tool, "utility", True)
         close.set_name("close-bar")
         for b in (
@@ -337,6 +375,7 @@ class Guide:
             self.keyboard,
             self.screen,
             self.sound,
+            self.allow,
             divider(),
             self.abort,
             button("edit-clear-all", "Clear drawings and conversation", lambda: (self.show_agents(False), self.clear())),
@@ -344,6 +383,7 @@ class Guide:
             self.agents_button,
             self.more,
             self.move,
+            self.away,
             close,
         ):
             row.add(b)
@@ -359,7 +399,7 @@ class Guide:
         self.line.connect("clicked", lambda *_: self.dictating or self.show_details(True))
         self.panel.add(self.line)
         self.renaming, self.restart, self.stopped = False, None, []  # restart: how the next bar begins.
-        self.details = Details(self.rename, self.panel_keyboard)
+        self.details = Details(self.rename, self.panel_keyboard, self.only_me, self.learn_voice, self.forget_voice)
         self.panel.add(self.details)
         self.form = Gtk.Box(spacing=4)
         self.entry = Gtk.Entry()
@@ -393,14 +433,23 @@ class Guide:
             lambda path: launch(["xdg-open", path], stdout=sp.DEVNULL), lambda: self.win.resize(1, 1),
         )
         self.panel.add(self.agents_panel)
+        self.tab = Tab(self.stats)
+        for name, action in (("button-press", self.drag_start), ("motion-notify", self.drag_move), ("button-release", self.drag_end)):
+            self.tab.connect(name + "-event", action)
+        self.body.add(self.tab)
+        for name in ("show", "hide"):  # A question is never hidden.
+            self.notice.connect_after(name, lambda *_: self.fold())
         self.remote = Remote(self, STATE / "phone.sock")
         self.update_model()
+        self.set_override(False)
         self.win.show_all()
         for box in (self.form, self.notice):
             box.hide()
         self.ensure_worker()
         self.ensure_mouth()
         self.refresh()
+        self.position()
+        self.tuck_again()
         self.remote.listen()
         GLib.timeout_add(int(TICK * 1000), self.expire)
         signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.signal_toggle)
@@ -416,68 +465,171 @@ class Guide:
         return True
 
     def drag_start(self, w, event):
-        if event.button == 1:
-            self.drag = (event.x, event.y)
+        """The window covers the screen while something is dragged: a fast pointer would leave a small one, and nothing more is heard of it."""
+        if event.button != 1 or self.drag:
+            return True
+        geo, (width, height) = self.monitor.get_geometry(), self.win.get_size()
+        shown = self.tab if self.folded() else self.panel
+        if self.folded():
+            at = 0 if self.side == "left" else geo.width - width, self.tab_y
+        else:
+            at = ((geo.width - width) // 2 if self.x is None else self.x,
+                  geo.height - height - 18 if self.bottom else Layer.get_margin(self.win, Layer.Edge.TOP))
+        self.drag, self.dragged = (shown, *w.translate_coordinates(shown, int(event.x), int(event.y)), width, height), False
+        for edge in (Layer.Edge.LEFT, Layer.Edge.RIGHT, Layer.Edge.TOP, Layer.Edge.BOTTOM):
+            Layer.set_anchor(self.win, edge, True)
+            Layer.set_margin(self.win, edge, 0)
+        shown.set_halign(Gtk.Align.START)
+        shown.set_valign(Gtk.Align.START)
+        self.lay(*at)
         return True
 
+    def lay(self, x, y):
+        """Where the dragged part is within that window."""
+        shown = self.drag[0]
+        shown.set_margin_start(x)
+        shown.set_margin_top(y)
+
     def drag_move(self, w, event):
-        if self.drag is None:
-            return False
         geo = self.monitor.get_geometry()
-        width, height = self.win.get_size()
-        left = Layer.Edge.LEFT
-        top = Layer.Edge.TOP
-        x = (
-            Layer.get_margin(self.win, left)
-            if Layer.get_anchor(self.win, left)
-            else (geo.width - width) // 2
-        )
-        y = geo.height - height - 18 if self.bottom else Layer.get_margin(self.win, top)
-        x = int(x + event.x - self.drag[0])
-        y = int(y + event.y - self.drag[1])
-        self.bottom = False
-        Layer.set_anchor(self.win, Layer.Edge.BOTTOM, False)
-        Layer.set_anchor(self.win, left, True)
-        Layer.set_anchor(self.win, top, True)
-        Layer.set_margin(self.win, left, max(0, min(geo.width - width, x)))
-        self.y = max(0, min(geo.height - max(height, 250), y))
-        Layer.set_margin(self.win, top, self.y)
-        self.move.get_image().set_from_icon_name(
-            "go-bottom-symbolic", Gtk.IconSize.BUTTON
-        )
+        if self.drag is None or self.win.get_allocated_width() < geo.width:  # Not that large yet.
+            return True
+        shown, dx, dy, width, height = self.drag
+        px, py = w.translate_coordinates(self.win, int(event.x), int(event.y))
+        x, y = px - dx, py - dy
+        if not self.dragged and math.hypot(x - shown.get_margin_start(), y - shown.get_margin_top()) < 6:  # Still a click.
+            return True
+        self.dragged = True
+        if shown is self.tab:
+            self.side = "left" if px < geo.width / 2 else "right"
+            self.tab.side(self.side)
+            self.tab_y = max(0, min(geo.height - height, y))
+            self.lay(0 if self.side == "left" else geo.width - width, self.tab_y)
+        else:
+            self.x = max(0, min(geo.width - width, x))
+            self.y = max(0, min(geo.height - max(height, 250), y))
+            self.bottom = False
+            self.lay(self.x, self.y)
         return True
 
     def drag_end(self, w, event):
-        self.drag = None
+        if self.drag:
+            shown, self.drag = self.drag[0], None
+            for align in (shown.set_halign, shown.set_valign):
+                align(Gtk.Align.FILL)
+            shown.set_margin_start(0)
+            shown.set_margin_top(0)
+            if shown is self.tab and not self.dragged:
+                self.tuck(False)
+            elif shown is self.tab:
+                self.keep_tucked()
+            self.position()
+            self.win.resize(1, 1)
         return True
 
     def fit(self, win, size):
         # The agents would open below the screen under a bar that was dragged down.
         room = self.monitor.get_geometry().height - size.height - 48  # Waybar's strip counts as well.
         y = max(0, min(self.y, room))
+        if self.folded():
+            return
         if Layer.get_anchor(win, Layer.Edge.TOP) and self.drag is None and y != Layer.get_margin(win, Layer.Edge.TOP):
             Layer.set_margin(win, Layer.Edge.TOP, y)
 
     def position(self):
-        self.y = 34
-        Layer.set_anchor(self.win, Layer.Edge.LEFT, False)
-        Layer.set_margin(self.win, Layer.Edge.LEFT, 0)
-        for edge, enable in [
-            (Layer.Edge.TOP, not self.bottom),
-            (Layer.Edge.BOTTOM, self.bottom),
-        ]:
-            Layer.set_anchor(self.win, edge, enable)
-            Layer.set_margin(
-                self.win, edge, (18 if self.bottom else 34) if enable else 0
-            )
+        if self.drag:  # Its end does it.
+            return
+        folded, edge = self.folded(), Layer.Edge
+        for at, margin in {  # None: not held there.
+            edge.LEFT: (0 if self.side == "left" else None) if folded else self.x,
+            edge.RIGHT: 0 if folded and self.side == "right" else None,
+            edge.TOP: self.tab_y if folded else None if self.bottom else self.y,
+            edge.BOTTOM: 18 if self.bottom and not folded else None,
+        }.items():
+            Layer.set_anchor(self.win, at, margin is not None)
+            Layer.set_margin(self.win, at, margin or 0)
+        self.move.get_image().set_from_icon_name("go-top-symbolic" if self.bottom else "go-bottom-symbolic", Gtk.IconSize.BUTTON)
+
+    def covers(self):
+        """The bar on the screen: left, top, right, bottom."""
+        geo, size, edge = self.monitor.get_geometry(), self.win.get_allocation(), Layer.Edge
+
+        def start(first, last, whole, length):
+            if Layer.get_anchor(self.win, first):
+                return Layer.get_margin(self.win, first)
+            return whole - length - Layer.get_margin(self.win, last) if Layer.get_anchor(self.win, last) else (whole - length) / 2
+
+        x, y = start(edge.LEFT, edge.RIGHT, geo.width, size.width), start(edge.TOP, edge.BOTTOM, geo.height, size.height)
+        return x, y, x + size.width, y + size.height
 
     def relocate(self):
-        self.bottom = not self.bottom
+        self.bottom, self.x, self.y = not self.bottom, None, 34
         self.position()
-        self.move.get_image().set_from_icon_name(
-            "go-top-symbolic" if self.bottom else "go-bottom-symbolic",
-            Gtk.IconSize.BUTTON,
-        )
+
+    def folded(self):
+        return self.tucked and not self.notice.get_visible()
+
+    def fold(self):
+        """Show the tab or the bar, whichever is due."""
+        folded = self.folded()
+        if self.tab.get_visible() != folded:
+            self.drag_end(None, None)
+            self.panel.set_visible(not folded)
+            self.tab.set_visible(folded)
+            self.position()
+            self.win.resize(1, 1)
+            self.update_tab()
+
+    def tuck(self, away):
+        """Hide the bar at the side, or bring it back. It stays that way after a restart."""
+        if away:
+            if self.typing:
+                self.type_toggle()
+            self.show_details(False)
+            self.show_agents(False)
+            if self.tab_y is None:
+                self.tab_y = int(self.monitor.get_geometry().height * 0.42)
+                if self.x is not None and self.x + self.win.get_size()[0] / 2 < self.monitor.get_geometry().width / 2:
+                    self.side = "left"
+            self.tab.side(self.side)
+        self.tucked = away
+        self.keep_tucked()
+        self.fold()
+
+    def keep_tucked(self):
+        try:
+            if self.tucked:
+                TUCKED.parent.mkdir(parents=True, exist_ok=True)
+                TUCKED.write_text(f"{self.side} {self.tab_y}")
+            else:
+                TUCKED.unlink(missing_ok=True)
+        except OSError:
+            self.report_error("Could not save that the bar is hidden.")
+
+    def tuck_again(self):
+        """As the last bar was left."""
+        with suppress(OSError, ValueError):
+            side, y = TUCKED.read_text().split()
+            if side in ("left", "right"):
+                self.side, self.tab_y = side, max(0, min(self.monitor.get_geometry().height - 120, int(y)))
+                self.tuck(True)
+
+    def update_tab(self):
+        if not self.tab.get_visible():
+            return
+        ctx, on = self.status.get_style_context(), self.agents_button.get_visible()
+        kind = next((k for k in ("error", "busy", "live") if ctx.has_class(k)), "standby" if self.standby else "off")
+        self.tab.update(kind, self.status.get_text(), self.left, on and int(self.count.get_text() or 0), on and self.agents_button.get_style_context().has_class("waiting"))
+
+    def stats(self):
+        """What the tab says when the pointer rests on it."""
+        agents = self.agents_button.get_visible() and self.agents_button.get_style_context()
+        working = int(self.count.get_text() or 0)
+        used = sum(t[0] + t[2] for t in self.details.totals.values())
+        lines = ["Permission override is on" * self.override, f"{self.model.get_label().removesuffix(' ▾')} · {self.status.get_text()}", self.status.get_tooltip_text(), self.detail,
+                 agents and " · ".join([f"{working} in the background"] * bool(working) + ["An agent waits for you"] * agents.has_class("waiting")), self.left_text,
+                 f"Session: {clock(time.monotonic() - self.opened)} · {count(used)} tokens", "Click to show the bar · Drag to move"]
+        return "\n".join(line[:300] for line in lines if line)
 
     def key(self, win, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -536,6 +688,9 @@ class Guide:
         if not show and self.win.get_focus() is self.details.name:
             self.win.set_focus(None)
             self.panel_keyboard(False)
+        if not show:
+            self.stop_learning()
+            self.details.voice_result = ""
         self.details.set_visible(show)
         self.more.set_tooltip_text(("Hide" if show else "Show") + " details and settings")
         self.more.get_image().set_from_icon_name("pan-up-symbolic" if show else "pan-down-symbolic", Gtk.IconSize.BUTTON)
@@ -553,6 +708,7 @@ class Guide:
         d.update(self.brain, BRAINS[self.brain][0].removesuffix(" ▾"), self.snapshot.get("usage"))
         if self.agents_panel.get_visible():
             d.usage.hide()
+        d.update_voice(self.ears(), self.learning is not None)
         d.show_full(self.full if self.line.get_visible() else "")
 
     def update_line(self):
@@ -585,6 +741,7 @@ class Guide:
             self.handle.set_tooltip_text(f"{text}\n{tip}" if text else tip)
             self.handle.get_accessible().set_name(text)
             self.mark.queue_draw()
+            self.update_tab()
 
     def expire(self):
         """Take away what is over: the line of a finished task and text that has been read."""
@@ -610,14 +767,14 @@ class Guide:
                 self.hide_text()
         asked = written.rstrip().endswith("?") and not self.ink.keep
         if (self.standby or not self.reader or self.dictating or self.confirmation
-                or self.judging or self.speech or self.typing or self.held or asked):
+                or self.judging or self.speech or self.typing or self.held or self.learning or asked):
             self.active = now
         elif now - self.active >= IDLE * (2 if self.partial else 1):  # Nobody is cut off, and a noisy room does not keep it awake.
             self.rest(auto=True)  # What runs goes on, and its end is news.
         if self.details.get_visible():
             self.details.session.set_text(clock(now - self.opened))
-        if self.renaming and not (self.pending or self.acting or self.speech or self.dictating or self.confirmation or self.partial):
-            self.restart = "standby" if self.standby else "listen" if self.listening else ""
+        if self.renaming and not (self.learning or self.pending or self.acting or self.speech or self.dictating or self.confirmation or self.partial):
+            self.restart = "doze" if self.standby and self.dozed else "standby" if self.standby else "listen" if self.listening else ""
             # Waited for before the next bar, or they would still hold the microphone.
             self.stopped = [p for p in (self.reader, self.echo, self.closing, self.voice, self.worker, self.mouth) if p]
             self.quit()
@@ -644,6 +801,20 @@ class Guide:
             return
         FAST.touch() if on else FAST.unlink(missing_ok=True)
         self.announce("Fast mode is on for Terra. It uses your Codex plan about two and a half times as fast." if on else "Fast mode is off.")
+
+    def set_override(self, on):
+        """Only from a press of the button here or in the app. Off also from the model."""
+        changed, self.override = on != self.override, on
+        for w in (self.allow, self.tab.box):
+            style(w, "override", on)
+        tip = "Permission override is on: nothing asks. Press to turn it off" if on else "Permission override: let it work without asking for permission"
+        self.allow.set_tooltip_text(tip)
+        self.allow.get_accessible().set_name(tip)
+        if changed:
+            self.send(op="override", on=on)
+        if on and self.confirmation:  # The question that was one too many.
+            self.notice_action(self.accept)
+        return True
 
     def dictation(self, ev):
         if ev["dictating"]:
@@ -685,6 +856,7 @@ class Guide:
         if show != self.agents_button.get_visible():
             self.agents_button.set_visible(show)
             self.win.resize(1, 1)
+        self.update_tab()
 
     def crew_event(self, ev):
         kind = ev.get("event")
@@ -745,7 +917,7 @@ class Guide:
         if not (self.confirmation or self.partial or self.dictating or self.notice.get_visible()):
             if ev := next((e for e in self.events if approval(e) and self.still_open(e)), None):
                 self.events.remove(ev)
-                self.ask_approval(ev)
+                self.decide(ev, True) if self.override else self.ask_approval(ev)
         # Not over the user, nor over or ahead of another reply.
         if not (self.partial or self.speech or (self.pending and not self.acting)):
             if ev := next((e for e in self.events if e["event"] == "answer"), None):
@@ -829,12 +1001,14 @@ class Guide:
             self.run(text, True, event=True)
         else:
             line = " ".join(lines)
-            self.remember(text, line)
+            self.remember(text, line, EVENT)
             self.announce(line)
         for ev in events:
             self.ack(ev)
 
-    def remember(self, question, answer):
+    def remember(self, question, answer, who=USER):
+        self.transcript.add(who, question)
+        self.transcript.add(ME, answer)
         # A running task that has answered rewrites the last two entries: go before them.
         at = len(self.history) - (2 if self.pending and self.answered else 0)
         pair = [("user", question), ("assistant", answer)]
@@ -886,6 +1060,7 @@ class Guide:
         self.sharing = not self.sharing
         self.accepted = False
         self.history.clear()
+        self.transcript.clear()
         self.refresh()
 
     def speak_toggle(self):
@@ -944,6 +1119,8 @@ class Guide:
             state = "Approval needed"
         elif error:
             state = "Error"
+        elif self.learning:
+            state = "Learning voice"
         elif self.notice.get_visible():
             state = "Confirm session"
         elif not self.brains:
@@ -982,6 +1159,7 @@ class Guide:
         style(self.mic, "standby", self.standby and not self.remote.on)
         self.mic.set_tooltip_text(
             "The phone has the voice · Click to talk here" if self.remote.on
+            else f"On standby · Just ask, or say “{NAME}” · Click to mute" if self.standby and self.dozed
             else f"On standby · Say “{NAME}, …” or “start listening” · Click to mute" if self.standby
             else "Mute the microphone · Work goes on" if self.listening else "Turn on the microphone"
         )
@@ -995,6 +1173,7 @@ class Guide:
         )
         (STATE / "status").write_text("Standby · " + state if self.standby and state != "Standby" else state)
         self.update_line()
+        self.update_tab()
 
     def background_work(self):
         return [x["id"] for k in ("agents", "jobs") for x in self.snapshot.get(k) or [] if x.get("state") in OPEN]
@@ -1055,8 +1234,16 @@ class Guide:
             data["agents"] = summary(self.snapshot)
             if not data["agents"] and (usage := usage_text(self.snapshot.get("usage"))):
                 data["usage"] = usage
+        if data.get("op") in ("ask", "steer", "heard", "aside", "candidate") and not data.get("event") and refers(data.get("question", "")):
+            data["overheard"] = recall(self.overheard, time.monotonic())
+        if data.get("op") in ("ask", "steer"):  # It stays in the worker unless the model asks for it.
+            if around := recall(self.overheard, time.monotonic(), *AROUND):
+                data["around"] = around
         if data.get("op") in ("ask", "steer", "heard", "aside"):
             data["fast"] = FAST.exists()
+            data["override"] = self.override
+            # "*": all of it is in sight on the phone. The box on the laptop is not, while they are away.
+            data["pad"] = "*" if self.remote.noting else "" if self.remote.on else self.pad.name
             if self.sharing and self.ink.strokes:
                 data["drawings"] = self.ink.inventory()
             if self.ink.written:
@@ -1086,10 +1273,29 @@ class Guide:
             self.report_error(ev["warning"])
         elif "fast" in ev:
             self.set_fast(ev["fast"])
+        elif "override" in ev:  # The worker can only turn it off.
+            self.set_override(False)
+        elif "pad" in ev:
+            if self.remote.on and (not ev["pad"] or ev["pad"]["show"]):
+                self.remote.notepad(bool(ev["pad"]))
+            elif not (note := ev["pad"]):
+                self.pad.close()
+            elif note["show"]:
+                self.pad.show(note["name"], note["text"], note["at"])
+            else:
+                self.pad.edit(note["name"], note["text"])
         elif "standby" in ev:
-            self.rest()
+            auto = ev["standby"] == "auto"
+            if auto:
+                for words in self.transcript.words(self.turn):  # They may have been a part of the request after all.
+                    self.overhear(words)
+            self.rest(auto)
         elif "called" in ev:
-            self.judged(ev["n"], ev["called"])
+            if self.guess and self.guess[0] == ev["n"]:
+                self.guess[1] = ev["called"] or "no"
+                self.settle()
+            else:
+                self.judged(ev["n"], ev["called"])
         elif "spent" in ev:
             self.details.spent(self.brain, ev["spent"])
             self.crew.request({"op": "usage"}, self.got_usage)  # Read anew at most every 5 minutes.
@@ -1136,6 +1342,23 @@ class Guide:
                 if self.tts and not self.partial:
                     self.say(d["summary"])
                 return
+            if "other" in ev:
+                if ev["confirm_id"] == self.confirmation:
+                    self.notice_action(self.cancel)
+                self.ask(ev["other"], voice=True)
+                return
+            if "beside" in ev:
+                if (words := " / then: " + ev["beside"]) in self.prompt:
+                    self.prompt = self.prompt.replace(words, "", 1)
+                else:
+                    self.transcript.add(USER, ev["beside"])
+                self.transcript.add(ME, ev["failed"] or f"Done: {ev['name']}.")
+                if ev["failed"]:
+                    self.ink.show(dict(ev, written=ev["failed"], ink=self.ink.snapshot))
+                    self.speak(ev["failed"])
+                self.refresh()
+                self.show_detail(f"Done: {ev['name']}")
+                return
             if ev.get("dismiss") or ev.get("done"):
                 if not self.asking:
                     if self.confirmation:
@@ -1149,6 +1372,7 @@ class Guide:
                 # Same marks, so only the text changes.
                 self.ink.show(dict(ev, written=ev["aside"], ink=self.ink.snapshot))
                 self.speak(ev["aside"])
+                self.transcript.add(ME, ev["aside"])
                 self.refresh()
                 return
             if ev.get("action"):
@@ -1167,6 +1391,7 @@ class Guide:
                     self.stop_speech()
                 self.pending = self.acting = self.commanding = False
                 self.rouse()
+                self.transcript.add(ME, "Failed: " + ev["error"], self.turn)
                 self.report_error(ev["error"])
                 return
             # Its own erasing needs the same report as the user's.
@@ -1177,7 +1402,8 @@ class Guide:
             self.speak(ev.get("written"))
             answer = ev["answer"]
 
-            if answer and answer != self.answered:
+            unspoken = answer == NOT_ME  # No part of the conversation. What was said is among what was overheard.
+            if answer and answer != self.answered and not unspoken:
                 if not self.answered:
                     self.history = (
                         self.history
@@ -1201,12 +1427,16 @@ class Guide:
                         + answer,
                     )
                 self.answered = answer
+                self.transcript.add(ME, self.history[-1][1], self.turn)
+            if unspoken:
+                self.transcript.drop(self.turn)
             if ev.get("done"):
                 self.pending = self.acting = self.commanding = False
-                self.rouse()
                 if self.answered:  # Steering may have added to the request.
                     self.history[-2] = ("user", self.prompt)
-                self.remote.ended(self.answered)
+                if not unspoken:
+                    self.rouse()
+                    self.remote.ended(self.answered)
             self.refresh()
 
     def model_options(self):
@@ -1314,12 +1544,18 @@ class Guide:
 
     def rest(self, auto=False):
         """Listen only for a call. What runs goes on, as when muted."""
+        if self.learning:
+            if not auto and self.learning[0] == "listen":  # Asked for by a task: after the recording.
+                self.learning = ("standby", *self.learning[1:])
+            return
         self.dozed = auto and (self.dozed or not self.standby)
         if self.listening and not self.standby:
             self.clear_judge()
             self.standby = True
+            self.rested = self.active
             self.partial = False
-            self.drop_held()
+            if (held := self.drop_held()) and auto:  # The beginning of a request that may go on.
+                self.murmured(held)
             if not self.pending and not self.dictating:
                 self.send(op="discard")
             self.send(op="standby")
@@ -1344,7 +1580,65 @@ class Guide:
     def asleep(self):
         return self.standby or self.slept and not self.listening
 
+    def overhear(self, text):
+        """Said on standby. Once muted, nothing is kept."""
+        if self.listening:
+            self.overheard.append((time.monotonic(), text))
+
+    def murmured(self, text):
+        """Said on standby without the name. What belongs together is judged together, once the speaker pauses."""
+        self.overhear(text)
+        self.murmur.append(text)
+        self.guess = None
+        self.listen_on()
+
+    def listen_on(self):
+        """Wait for the pause anew."""
+        if self.lull:
+            GLib.source_remove(self.lull)
+        self.lull = GLib.timeout_add(int(PAUSE * 1000), self.consider) if self.murmur else None
+
+    def consider(self):
+        self.lull = None
+        if self.hearing or self.judging:
+            return False  # The end of that sentence comes back here.
+        words = " ".join(self.murmur)
+        # Standby that was asked for ends only with the name, and a dictation is for somebody else.
+        if not (self.standby and self.dozed) or self.dictating or len(words.split()) > LONGEST:
+            self.clear_murmur()
+        elif self.guess:
+            self.settle()
+        else:
+            self.judgements += 1
+            self.guess = [self.judgements, None]
+            now = time.monotonic()
+            before = recall(list(self.overheard)[: -len(self.murmur)], now)
+            about = scene(self.prompt if self.acting else "", self.history, now - self.rested, before, bool(self.ink.strokes), self.only_mine())
+            self.send(op="called", text=words, asleep=True, guess=True, about=about, n=self.judgements)
+        return False
+
+    def settle(self):
+        """Do what the model said, unless the speaker goes on: then all of it is judged again."""
+        if self.hearing or self.lull or not self.guess[1]:
+            return
+        word, said = self.guess[1], self.murmur
+        self.clear_murmur()
+        if not (self.standby and self.dozed):
+            return
+        if word == "do":
+            for _ in said:
+                self.overheard.pop()  # Asked for now, so nothing to refer to.
+            self.wake(" ".join(said))
+        elif word == "stop":
+            self.rest()
+
+    def clear_murmur(self):
+        if self.lull:
+            GLib.source_remove(self.lull)
+        self.murmur, self.lull, self.guess = [], None, None
+
     def clear_judge(self):
+        self.clear_murmur()
         self.judging = None
         self.waiting_words.clear()
 
@@ -1369,14 +1663,19 @@ class Guide:
             if off:
                 self.rest()
             else:
-                self.event(self.voice, {"text": text, "judged": True})
+                self.event(self.voice, {"text": text, "judged": True}, reported=True)
+        if off and word != "yes":  # It may have been a request after all.
+            self.murmured(text) if asleep else self.overhear(text)
         if off and not self.asleep:
+            for sentence, _ in waiting:
+                self.overhear(sentence)
             return  # A click or news ended it meanwhile. What was said on standby was not for Freefall.
-        for sentence in waiting:
-            self.event(self.voice, {"text": sentence})
+        for sentence, reported in waiting:
+            self.event(self.voice, {"text": sentence}, reported=reported)
 
     def mute(self):
         """Only the microphone. The task, an open question and a dictation go on, and what was just said still counts."""
+        self.stop_learning(restore=False)
         self.slept = self.asleep
         self.listening = self.standby = False
         reader, self.reader = self.reader, None
@@ -1401,12 +1700,121 @@ class Guide:
             self.authorize(text)
 
     def stop_voice(self):
+        self.stop_learning(restore=False)
+        self.drop_control()
+        self.tail = 0
         self.clear_judge()
         stop(self.reader)
         stop(self.voice)
         stop(self.echo)
         self.reader = self.voice = self.echo = self.paced = None
+        self.hearing = False
         self.partial = False
+
+    def drop_control(self):
+        if self.control is not None:
+            os.close(self.control)
+            self.control = None
+
+    def order(self, **order):
+        if self.control is not None:
+            with suppress(OSError):  # It has just stopped: its exit says so.
+                os.write(self.control, json.dumps(order).encode() + b"\n")
+
+    def ears(self):
+        """The microphone in use."""
+        return "phone" if self.remote.on else "laptop"
+
+    def only_mine(self):
+        """Whether nobody but the user comes through the microphone."""
+        return not self.unfiltered and myvoice.enabled() and myvoice.recording(self.ears()).exists()
+
+    def tell_mic(self):
+        mic = self.ears()
+        self.unfiltered = False
+        self.order(mic=mic, on=myvoice.enabled() and myvoice.recording(mic).exists())
+
+    def only_me(self, on):
+        try:
+            myvoice.enable(on)
+        except OSError:
+            self.report_error("Could not save Only listen to me.")
+            return
+        self.details.voice_result = ""
+        self.tell_mic()
+        self.update_details()
+
+    def forget_voice(self):
+        try:
+            myvoice.forget(self.ears())
+        except OSError:
+            self.report_error("Could not delete the recording of your voice.")
+            return
+        self.details.voice_result = ""
+        self.tell_mic()
+        self.update_details()
+        self.win.resize(1, 1)
+
+    def learn_voice(self):
+        """The Record button, which is Cancel while learning. The microphone is left as it was."""
+        if self.learning:
+            self.stop_learning()
+            return
+        before = "standby" if self.standby else "listen" if self.listening else "off"
+        self.learning = before, self.voice is not None, self.slept
+        self.tail = 0
+        self.stop_speech()
+        self.clear_judge()
+        self.drop_held()
+        if self.partial and not (self.pending or self.dictating):
+            self.send(op="discard")
+        self.standby = self.partial = False
+        self.details.voice_result = ""
+        self.details.voice_bar.set_fraction(0)
+        if self.reader:
+            self.order(learn=True)
+        else:  # capture() orders it once the microphone is in.
+            self.listening = True
+            self.start_voice()
+        self.refresh()
+        self.win.resize(1, 1)
+
+    def stop_learning(self, result="", restore=True, give_up=True):
+        """restore: False when the microphone is being turned off or replaced anyway."""
+        if not self.learning:
+            return
+        before, loaded, slept = self.learning
+        self.learning = None
+        if give_up:
+            self.order(learn=False)
+        self.details.voice_result = result
+        if before == "standby":
+            self.standby = self.listening
+        elif before == "off" and restore:
+            self.mute()
+            if not loaded:
+                self.stop_voice()
+            self.slept = slept
+        elif restore:
+            # Enough is heard before the text is read to its end, and the rest of it asks for things.
+            self.tail = time.monotonic() + STILL_READING
+        self.active = time.monotonic()
+        self.refresh()
+        self.win.resize(1, 1)
+
+    def learned(self, ev):
+        if not ev["learned"]:
+            result = ev.get("why") or "Your voice was not learned."
+        elif self.unfiltered:
+            result = "Saved, but the filter could not start. Everybody is heard."
+        elif myvoice.enabled():
+            result = f"Done. {NAME} now listens only to you."
+        else:
+            result = "Saved. Turn on Only listen to me to use it."
+        if self.learning:
+            self.stop_learning(result, give_up=False)
+        else:
+            self.update_details()
 
     def start_voice(self):
         if self.reader or self.echo or not self.listening:
@@ -1432,13 +1840,19 @@ class Guide:
         if self.voice and self.voice.poll() is None:  # Muted before, and still loaded.
             background(lambda p=self.voice, old=self.closing: (self.remote.on or until_source(old), GLib.idle_add(self.capture, p)))
             return
-        p = self.voice = launch(
-            [VOICE, HERE / "listen.py"]
-            + (["--live"] if self.mode == "drive" and self.sharing else []),
-            log="microphone",
-            stdin=sp.PIPE,
-            stdout=sp.PIPE,
-        )
+        self.drop_control()  # Of a listener that is gone.
+        orders, self.control = os.pipe()
+        try:
+            p = self.voice = launch(
+                [VOICE, HERE / "listen.py", "--control", str(orders)]
+                + (["--live"] if self.mode == "drive" and self.sharing else []),
+                log="microphone",
+                stdin=sp.PIPE,
+                stdout=sp.PIPE,
+                pass_fds=(orders,),
+            )
+        finally:
+            os.close(orders)
 
         def events():
             for line in p.stdout:
@@ -1452,6 +1866,7 @@ class Guide:
         """Let the microphone in. The pipe stays open when it is muted, so the recogniser stays loaded."""
         if self.voice is not p or self.reader or not self.listening:
             return
+        self.tell_mic()
         reader = self.reader = self.remote.microphone(p.stdin) if self.remote.on else launch(
             [
                 "parec",
@@ -1466,25 +1881,80 @@ class Guide:
             stdout=p.stdin,
         )
         background(lambda: (reader.wait(), GLib.idle_add(self.event, p, {"exit": True, "reader": reader})))
+        if self.learning:
+            self.order(learn=True)
         self.refresh()
 
-    def event(self, p, ev):
+    def event(self, p, ev, *, reported=False):
         if self.voice is not p:
             return
-        if (words := ev.get("text") or ev.get("heard")) and not self.asleep:  # Else the phone would show what others say.
+        if "learning" in ev:
+            if self.learning:
+                self.details.voice_bar.set_fraction(ev["learning"])
+            return
+        if "learned" in ev:
+            self.learned(ev)
+            if self.unfiltered:  # Again, or the refresh hides it.
+                self.report_error("The voice filter could not start. Everybody is heard.", "microphone")
+            return
+        if "unfiltered" in ev:
+            self.unfiltered = True
+            self.report_error("The voice filter could not start. Everybody is heard.", "microphone")
+            return
+        if "exit" not in ev and "ready" not in ev:
+            if self.learning:
+                return  # Read aloud to be learned, not said to Freefall.
+            if time.monotonic() < self.tail:
+                if ev.get("speaking"):
+                    self.tail = math.inf  # Still reading: until this sentence ends.
+                elif "speaking" in ev and self.tail == math.inf:
+                    self.tail = 0
+                return
+        if self.standby and (ev.get("called") or named(ev.get("text", ""))):
+            if self.judging:
+                for words in (self.judging[1], *(words for words, _ in self.waiting_words)):
+                    self.overhear(words)
+            self.wake()
+            self.named = True
+            if "called" in ev and self.hearing:  # The rest of the sentence follows.
+                self.event(p, {"speaking": True})
+        if "called" in ev:
+            return
+        if self.named and ev.get("text"):
+            self.named = False
+            rest = request(ev["text"])
+            # Only the name, maybe written in a way that no longer looks like it.
+            if not rest or rest == ev["text"].strip() and len(rest.split()) < 3 and not named(rest) and not stops(rest):
+                self.partial = False
+                self.refresh()
+                return
+            if not self.dictating:  # There the name tells that this is no part of the message.
+                ev = dict(ev, text=rest)
+        elif ev.get("speaking") is False:
+            self.named = False
+        # Replays after a standby check can already be on the phone. Speech
+        # received asleep stays private until a wake request is accepted.
+        if not reported and not self.asleep and (words := ev.get("text") or ev.get("heard")):
             self.remote.heard(words, "text" in ev)
+            reported = True
         if "exit" not in ev and "ready" not in ev:
             text = ev.get("text", "")
+            if "speaking" in ev:
+                self.hearing = ev["speaking"]
+                if self.murmur and not self.hearing:
+                    self.listen_on()
             if self.judging:
                 # No drafts, screen samples or actions until we know the mode.
                 if text and len(self.waiting_words) < 6:
-                    self.waiting_words.append(text)
+                    self.waiting_words.append((text, reported))
                 return
             if self.asleep:
                 if ev.get("speaking"):
                     self.fresh = True
                 if text and called(text):
                     self.judge(text)
+                elif text:
+                    self.murmured(text)
                 return
             if self.listening and not ev.get("judged") and text.lower().strip(" .!?,") not in ("mute voice", "mute replies"):
                 if text and not mutes(text) and dozes(text):
@@ -1548,6 +2018,7 @@ class Guide:
                     id=self.epoch,
                     image=self.sharing and not self.remote.blind,
                     history=self.history,
+                    talk=self.talk(),
                 )
             return
         elif ev.get("text"):
@@ -1557,6 +2028,7 @@ class Guide:
 
     def hear(self, text):
         """A finished sentence. One that cannot have ended waits briefly for the rest."""
+        self.said = text
         alone = stops(text) or mutes(text) or ends(text)
         if alone and not self.dictating:
             self.drop_held()
@@ -1600,6 +2072,8 @@ class Guide:
                 self.cancel()
             elif ends(text):
                 self.cancel_turn()
+            elif yes is None and self.worker and errand(text):  # Lights or sound are no answer: the question stays open.
+                self.send(op="beside", id=self.epoch, question=text, confirm_id=self.confirmation)
             elif yes is None:
                 self.notice_action(self.cancel)
                 self.ask(text, voice=True)
@@ -1682,6 +2156,9 @@ class Guide:
         if shown := re.fullmatch(r"(show|hide) (?:(?:my|your|the) )?agents(?: panel)?", cmd):
             self.show_agents(shown[1] == "show")
             return
+        if bar := HIDE_BAR.fullmatch(cmd):
+            self.tuck(bool(bar[1]))
+            return
         if cmd in ("mute voice", "mute replies", "unmute voice", "unmute replies"):
             if self.tts != cmd.startswith("unmute"):
                 self.speak_toggle()
@@ -1707,9 +2184,12 @@ class Guide:
                     question=text,
                     task=self.prompt,
                     action=self.action,
+                    talk=self.talk(),
                 )
-            elif kind in ("now", "later"):
+            if kind in ("now", "later"):
                 self.steer(text, kind == "now")
+            else:
+                self.transcript.add(USER, text, self.turn)
             self.refresh()
             return
         if not (voice or command):
@@ -1724,6 +2204,7 @@ class Guide:
         self.steered = self.epoch
         self.active = time.monotonic()
         self.prompt += " / then: " + text
+        self.transcript.add(USER, text, self.turn)
         self.send(op="steer", id=self.epoch, question=text, now=now)
         self.refresh()
 
@@ -1749,8 +2230,11 @@ class Guide:
         self.detail = self.full = ""  # The last task's.
         self.refresh()
         request = dict(self.request(text, voice), op="ask", progress="", **extra)
+        self.turn += 1
+        if not extra.get("late"):  # Else it is there since it was said.
+            self.transcript.add(EVENT if extra.get("event") else USER, text, self.turn)
         if self.sharing and not voice:
-            self.panel.set_opacity(0)
+            self.body.set_opacity(0)
 
             def capture():
                 if request["id"] == self.epoch:
@@ -1758,7 +2242,7 @@ class Guide:
                 return False
 
             GLib.timeout_add(48, capture)
-            GLib.timeout_add(145, lambda: self.panel.set_opacity(1))
+            GLib.timeout_add(145, lambda: self.body.set_opacity(1))
         else:
             self.send(**request)
 
@@ -1772,8 +2256,12 @@ class Guide:
             "phone": "locked" if self.remote.blind else "open" if self.remote.on else "",
             "output": self.output,
             "history": self.history,
+            "talk": self.talk(),
             "question": text,
         }
+
+    def talk(self):
+        return "" if self.brain == "local" else self.transcript.told()  # Too long for Qwen.
 
     def stop_speech(self):
         if self.reading:
@@ -1825,6 +2313,8 @@ class Guide:
 
     def say(self, text):
         self.stop_speech()
+        if self.learning:  # It would be recorded as the user's voice.
+            return
         # Send only synthesized speech to the echo canceller. No text in argv.
         cmd = ["paplay", "--raw", "--format=s16le", "--channels=1", f"--rate={RATE}", "--latency-msec=22"]
         if self.echo:
@@ -1878,7 +2368,7 @@ class Guide:
         self.action = None
         self.epoch += 1
         self.pending = False
-        self.panel.set_opacity(1)
+        self.body.set_opacity(1)
         self.send(op="cancel")
         self.stop_speech()
         self.speech = None
@@ -1902,6 +2392,10 @@ class Guide:
             self.ink.clear(self.ink_gone)
         self.send(op="clear")
         self.history.clear()
+        if not keep_ink:  # Another mode is no reason to forget.
+            self.transcript.clear()
+        self.overheard.clear()
+        self.clear_murmur()
         self.entry.set_text("")
         self.refresh()
 
@@ -1934,9 +2428,9 @@ if __name__ == "__main__":
         sys.exit(compositor.MISSING)
     guide = init()
     start = os.environ.pop("FREEFALL_START", "")
-    if os.environ.pop("FREEFALL_START_STANDBY", "") == "1" or start == "standby":
+    if os.environ.pop("FREEFALL_START_STANDBY", "") == "1" or start in ("standby", "doze"):
         guide.authorize("")
-        guide.rest()
+        guide.rest(auto=start == "doze")
     elif start == "listen":
         guide.authorize("")
     if addr := os.environ.pop("NOTIFY_SOCKET", None):

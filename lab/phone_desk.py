@@ -48,6 +48,9 @@ if sys.argv[1:] == ["daemon"]:
 (HOME / ".config/freefall/guide-model").write_text(os.environ["LAB_MODEL"])
 if name := os.environ.get("LAB_NAME"):
     (HOME / ".config/freefall/guide-name").write_text(name)
+if os.environ.get("LAB_ALEXA"):  # A stand-in, see fake_alexa.py. Unlocking a door always asks.
+    (HOME / ".config/freefall/alexa").mkdir(parents=True)
+    (HOME / ".config/freefall/alexa/login.json").write_text("{}")
 (HOME / ".config/hypr").mkdir(exist_ok=True)
 (HOME / ".config/hypr/hyprlock.conf").write_text("background {\n  color = rgb(20, 30, 60)\n}\ninput-field {\n  size = 300, 50\n}\n")
 (HOME / "Documents/packing.md").write_text(
@@ -104,6 +107,7 @@ def screen():
 
 
 laptop_screen.visible = screen
+laptop_screen.change = lambda action: (OUT / "screen").write_text(action)
 app.launch = lab
 app.until_source = lambda old: None
 port = int(os.environ["LAB_PORT"])

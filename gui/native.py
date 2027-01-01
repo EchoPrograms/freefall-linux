@@ -26,9 +26,12 @@ import abilities
 import memory
 import agents
 import alexa
-from ahead import dictates, sends
+import notepad
+from ahead import dictates, resumes, sends
 import picture
 import sketch
+import standby
+import transcript
 import textmark
 
 
@@ -54,6 +57,8 @@ NOTHING_SENT[NO_DICTATION] = (
 )
 NO_FIELD = "there is no text field"
 NOTHING_SENT[NO_FIELD] = "nothing was typed. Find the field for the message and write dictate with its place."
+NO_NOTE = "there is nothing in that note to paste"
+NOTHING_SENT[NO_NOTE] = "the names and texts of all notes are given with the notepad. Paste one of those, or write it first."
 CLOSING = ({"control", "w"}, {"option", "f4"}, {"control", "q"}, {"control", "f4"})
 CLOSED = "closed one already"
 NOTHING_SENT[CLOSED] = (
@@ -109,6 +114,19 @@ def stale(cmd, frame, latest, now):
 dispatch.stale = stale
 
 
+SAID = (
+    'The user just said: "{}". Follow it now. What it corrects is no longer wanted: do not do that any more, and undo it if it was done. '
+    'If it is a small errand of its own, like lights, music or word for an agent, do it now, then go on with the task where you were: write '
+    'done only when the task itself is finished too. If it is neither a change nor an addition, it is only talk: finish the task without an answer to it. If that talk was probably for '
+    'somebody else (another person, a call, themselves), your first line now is standby auto, then go on with the task as before.'
+)
+ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad"}  # Lines that seldom are a step of a task on the screen.
+GO_ON = (
+    "Look at the screen first, it may have changed since. Go on from there, and never repeat a step that worked, above all nothing that sent, "
+    "paid, deleted or made something. Where it failed, find another way."
+)
+KEPT = 1800  # Seconds that an unfinished task can be taken up again.
+LIMITS = ("max_turns", "timeout")
 SPEAK_HINT = (
     'The user never sees or hears say or done text. To tell them something, write answer "...", '
     "which is shown on screen and read aloud. Use it only to answer a question or to ask for "
@@ -202,7 +220,23 @@ for old, new in DRIVE:
     assert old in prompt._PROMPTS["linux"], old
     prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(old, new)
 
+_ANSWER = "(your written answer, shown as a card on screen; \\n starts a new line)\n"
+_KEEP = "needing it on the screen, like steps they follow)"
+PLACES = (
+    'answer X Y W H "text"                     (the same, but the text stands right beside the thing with that box, without covering it. Use it '
+    "whenever the answer is about one thing that can be seen on the screen, like the button, line, picture or error the user asks about)\n"
+    'answer X Y "text"                         (the same, with the middle of the text at X Y: for when the user wants it in a certain place)\n'
+    "                                          (without numbers it is at the bottom of the screen: for talk, and for what is not about one visible thing)\n"
+)
 if "--local" not in sys.argv:  # Too long for Qwen.
+    assert _ANSWER in prompt.GUIDE_PROMPT and _KEEP + "\n" in prompt._PROMPTS["linux"]
+    prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES)
+    prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(_KEEP + "\n", _KEEP + "\n" + PLACES)
+    _SHOWN = 'answer "..." is shown on screen and read aloud.'
+    assert _SHOWN in prompt._PROMPTS["linux"]
+    prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(
+        _SHOWN, _SHOWN + ' Asked about something that is on the screen ("what is this", "what does that mean"), give the box of that before the text, like answer 200 310 180 24 "...". In all other answers no numbers.'
+    )
     for place, more in (("Commands (coordinates are pixels", agents.SPLIT), ("\nHow to work:\n", agents.PROMPT)):
         assert place in prompt._PROMPTS["linux"], place
         prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(place, more + place, 1)
@@ -222,7 +256,13 @@ _asked = SessionBrain._asked
 
 def asked(self):
     """An answer without done needs no further turn either."""
-    talk = {"say", "answer", "note", "task", "box", "circle", "arrow", "label", "step", "mark", "hide", "place", "show", "fast", "standby", "ability", "remember", "alexa"}
+    if getattr(self, "errand", "") == "ran" and self._turn_verbs & {"answer", "say"} and "done" not in self._turn_verbs and not (
+        self.said and self.said[-1].rstrip().endswith("?")
+    ):
+        self.errand = ""
+        self.feedback.append("They were told. Now go on with the task from before, or write done if it is finished.")
+        return False
+    talk = {"say", "answer", "note", "task", "box", "circle", "arrow", "label", "step", "mark", "hide", "place", "show", "fast", "standby", "ability", "remember", "alexa", "pad", "override"}
     return _asked(self) or ("answer" in self._turn_verbs and self._turn_verbs <= talk)
 
 
@@ -236,9 +276,13 @@ def app_check(self):
     # A sentence is only narration. A lowercase line was meant to do something.
     if lost := [x.strip() for x in getattr(self, "dropped", []) if x.strip()[:1].islower()]:
         why = f"these lines are not Freefall commands and did nothing: {'; '.join(lost)[:300]}"
-    if "inspect" in self._turn_verbs and not self.cfg.guide:
-        why = "you wrote inspect in the same reply and have not seen the result: it comes with this message"
+    if (look := self._turn_verbs & {"inspect", "recall"}) and not self.cfg.guide:
+        why = f"you wrote {' and '.join(look)} in the same reply and have not seen the result: it comes with this message"
     why = getattr(self, "failed", "") or why  # An agent or background command, see Connection.extra.
+    if getattr(self, "errand", "") == "ran":
+        self.errand = ""  # Asked once.
+        return ("that was only what the user said in between. If the task from before is not finished, go on with it now. "
+               "If it is, or they replaced it, write done again")
     if why == getattr(self, "_not_in_front", None):
         return None
     self._not_in_front = why
@@ -346,6 +390,17 @@ class DesktopSession(Session):
             brain.extra_images += getattr(self, "pictures", [])
         if planning and getattr(self, "kept", ""):
             brain.hints.append(self.kept)
+        if planning and getattr(self, "pad", ""):
+            brain.hints.append(self.pad)
+            brain.private_hints.append(self.pad)  # Not in the run log.
+        if planning and getattr(self, "overheard", ""):
+            brain.hints.append(self.overheard)
+        if planning and getattr(self, "left", ""):
+            brain.hints.append(self.left)
+            brain.private_hints.append(self.left)
+        if planning and getattr(self, "talk", ""):
+            brain.hints.append(self.talk)
+            brain.private_hints.append(self.talk)  # Not in the run log.
         if planning and getattr(self, "drawings", ""):
             brain.hints.append(self.drawings)
         if planning and getattr(self, "shown", ""):
@@ -413,13 +468,19 @@ class Connection:
         self.over = False
         self.written = ""
         self.keep = False
+        self.at = None  # Where the written text goes: None, [x, y] or [x, y, w, h] of what it is about.
         self.edit_token = 0
+        self.override = False  # The user pressed the button: nothing asks. See permission.py.
+        self.pad = ""  # The note in the floating box.
         self.phone = None  # The user is on it: "open" or "locked".
         self.gone = asyncio.Event()  # The bar has shown the screen without the old marks.
         self.dictation = None
         self.dictates = False
         self.hearing = set()
         self.blind = set()  # Apps that do not tell what is on their windows.
+        self.key, self.words = None, ""
+        self.left = None  # The last task that did not get to its end, see unfinished().
+        self.did = []
         self.page = (None, None)  # A screenshot and the task that reads it.
         self.aimed = {}
 
@@ -562,10 +623,10 @@ class Connection:
             await asyncio.sleep(0.23)
             await self.frame()
 
-    def preview(self, text):
+    def preview(self, text, at=None):
         if not self.answer and not self.confirm_id:
             self.emit(
-                id=self.key, preview=text, written=text, ink=self.ink, size=self.size
+                id=self.key, preview=text, written=text, at=at, ink=self.ink, size=self.size
             )
 
     def view(self, **extra):
@@ -585,6 +646,7 @@ class Connection:
             answer=self.answer,
             written=self.written,
             keep=self.keep,
+            at=self.at,
             ink=self.ink,
             size=self.size,
             **extra,
@@ -604,6 +666,38 @@ class Connection:
             b.hints[:] = [h for h in b.hints if not h.startswith(prefix)]
             b.hints.append(hint or prefix + ": none. Ignore old frames showing earlier marks.")
 
+    def set_override(self, on):
+        self.override = on
+        if on and (s := self.session) and (b := s.planning):  # Pressed in the middle of a task.
+            b.hints.append(agents.OVERRIDE.strip())
+
+    def update_pad(self, shown):
+        """shown: the note in the floating box. The prompt always has the notepad as it is now."""
+        self.pad = shown
+        if (s := self.session) and not self.screen.local:
+            s.pad = notepad.told(shown)
+            if b := s.planning:
+                b.hints[:] = [h for h in b.hints if not h.startswith(notepad.ABOUT)] + [s.pad]
+                b.private_hints.append(s.pad)
+
+    def notepad(self, a, f):
+        """Returns what the model is told."""
+        op, name = a["op"], a["name"]
+        if op == "hide":
+            self.out(pad=None)
+            self.update_pad("")
+            return "The box is closed."
+        if op == "show":
+            name = notepad.find(name) or name
+            text = notepad.read(name)
+            self.out(pad=dict(name=name, text=text, show=True, at=(at := a.get("at")) and [100 * at[0] / f.width, 100 * at[1] / f.height]))
+            self.update_pad("*" if self.phone else name)
+            return "The notepad is open on the user's phone and follows every edit." if self.phone else f'"{name}" is in the floating box.'
+        name, text = notepad.change(name, op, a.get("text", ""), a.get("old", ""))
+        self.out(pad=dict(name=name, text=text, show=False, at=None))
+        self.update_pad("" if text is None and self.pad == name else self.pad)
+        return f'"{name}" was deleted.' if text is None else f'"{name}" is saved. The notepad you are given has it as it is now.'
+
     async def cleared(self):
         """Wait until a screenshot can no longer show what was just taken away."""
         with suppress(TimeoutError):  # A bar that does not answer must not end the task.
@@ -620,6 +714,7 @@ class Connection:
         elif v == "answer" and label:
             self.written = self.answer = label
             self.keep = bool(a.get("keep"))
+            self.at = [a[k] for k in ("x", "y", "w", "h") if k in a] or None
         elif v in ("erase", "clear_all"):
             if a.get("id"):
                 self.ink = [m for m in self.ink if m[3].get("id") != a["id"]]
@@ -700,9 +795,37 @@ class Connection:
             b.failed = "mark did not find this text on the screen: " + "; ".join(lost)[:300]
             b.feedback.append(b.failed + ". Mark only that again, copied exactly, or with box if it is no text.")
 
+    def unfinished(self):
+        """The task that can still be taken up again: it failed, was stopped or waits for the user."""
+        if self.left and time.monotonic() - self.left["at"] > KEPT:
+            self.left = None
+        return self.left
+
+    def told_left(self, going):
+        t = self.unfinished()
+        if not t or self.event or self.quiet:
+            return ""
+        return (
+            f"Not finished: the user's task {t['words'][-1500:]!r}. It ended {(time.monotonic() - t['at']) / 60:.0f} minutes ago: {t['why']}. "
+            f"Your lines in it, oldest first: {' | '.join(t['did'][-30:]) or 'none'}. "
+        ) + (f"They want you to go on with it now. {GO_ON}" if going else
+             "If what they say now answers your question about it, clears away what stopped it, corrects it or asks for the rest of it, your first "
+             f"line is resume and you finish that task. {GO_ON} If it is about something else, do only that and do not mention the unfinished "
+             "task. Ignore it if the conversation shows that it was finished or given up since.")
+
+    def take_up(self):
+        """The unfinished task is the running one again. Returns its words, unless the user refused a step: that needs a new yes."""
+        t, self.left = self.left, None
+        self.did = t["did"] + self.did
+        if t["declined"]:
+            return ""
+        self.words = t["words"] + ". " + self.words
+        self.heard = t["words"].lower() + " " + self.heard
+        return t["words"]
+
     async def hide(self):
         self.written = self.shown = ""
-        self.keep = False
+        self.keep, self.at = False, None
         self.gone.clear()
         self.edit_token += 1
         self.emit(id=self.key, hide=True, token=self.edit_token)
@@ -757,6 +880,10 @@ class Connection:
             return "Typing", "••••" if "password" in f"{el.get('role')} {el.get('title')}".lower() else a["text"].strip("\n")
         if v == "alexa":
             return "Alexa", a["text"]
+        if v == "pad":
+            return "Notepad", a["name"]
+        if v == "house":
+            return "Checking the house", ""
         if v == "do":
             return a["name"].capitalize(), a["n"] or ""
         if v == "press":
@@ -854,6 +981,11 @@ class Connection:
         if not isinstance(cmd, Command):
             raise ValueError("Invalid Freefall command")
         v = cmd.verb
+        if (b := s.planning) and not (self.steered and self.steered[-1][1] in b.feedback):  # Else written before it knew of the words.
+            if v in ERRANDS:
+                b.errand = getattr(b, "errand", "") and "ran"
+            elif v in MUTATING or v == "run":
+                b.errand = ""  # It is at work on the task.
         if self.dictates and self.dictation and v in MUTATING:
             raise ValueError(DICTATING)
         if v == "inspect" and s.mode == "drive":
@@ -863,6 +995,11 @@ class Connection:
         elif v == "hide":
             self.last = v
             await self.hide()
+        elif v == "override":  # Off. Only a press of its button turns it on, in the bar.
+            self.last = v
+            self.override = False
+            self.out(override=False)
+            s.planning.feedback.append("The permission override is off.")
         elif v == "fast":
             self.last = v
             self.out(fast=cmd.args["on"])
@@ -881,9 +1018,22 @@ class Connection:
             except (ValueError, OSError) as exc:
                 told = s.planning.failed = f"{cmd.raw[:120]} failed: {exc}"
             s.planning.feedback.append(told)
-        elif v == "standby":
+        elif v == "recall":
+            if self.quiet:
+                raise ValueError("This needs the full request")
             self.last = v
-            self.out(standby=True)
+            self.heard += " " + self.around.lower()
+            s.planning.feedback.append(standby.marked(self.around) or "Nothing was heard on standby in the last half hour.")
+        elif v == "resume":
+            self.last = v
+            if self.quiet:
+                raise ValueError("This needs the full request")
+            if self.unfinished() and not self.event and (words := self.take_up()):
+                s.planning.task = f'{words}\nThe user then said: "{s.planning.task}"'
+        elif v == "standby":
+            auto = cmd.args["auto"]
+            self.last = "ignored" if auto and self.last in ("", None, "ignored") else v
+            self.out(standby="auto" if auto else True)
         elif v == "mark" and s.mode != "dry-run":
             self.last = v
             self.emit(id=self.key, action=v, label="Marking", detail=", ".join(text for text, _ in cmd.args["spots"]))
@@ -918,6 +1068,8 @@ class Connection:
             if line == cmd.raw and v != "run":
                 s.sent_back = "", ""
                 raise ValueError(why)
+            if cmd.args.get("paste") == "":
+                raise ValueError(NO_NOTE)
             if v == "do":
                 try:
                     await call(*abilities.program(cmd.args["name"], cmd.args["n"]))
@@ -928,7 +1080,7 @@ class Connection:
                 self.last = v
                 return {}
             await self.aim(cmd, f)
-            if v in ("agent", "run", "sketch", "place", "alexa", "show"):
+            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad"):
                 self.last = v
                 await self.extra(cmd, f)
                 return {}
@@ -957,6 +1109,8 @@ class Connection:
         try:
             if cmd.verb == "place":
                 told, ok = await self.place(a, f), True
+            elif cmd.verb == "pad":
+                told, ok = self.notepad(a, f), True
             elif cmd.verb == "show":
                 told, ok = await self.show(a["source"]), True
             elif cmd.verb == "alexa":
@@ -964,6 +1118,10 @@ class Connection:
                     raise RuntimeError("Alexa is not set up.")
                 await self.alexa.say(a["text"])
                 told, ok = "Sent to Alexa.", True
+            elif cmd.verb == "house":
+                if not self.alexa:
+                    raise RuntimeError("Alexa is not set up.")
+                told, ok = alexa.listed(await self.alexa.devices()), True
             elif cmd.verb == "run":
                 line, why = getattr(self.session, "sent_back", ("", ""))
                 self.session.sent_back = "", ""
@@ -982,7 +1140,7 @@ class Connection:
             if cmd.verb == "alexa":
                 told += " Do not send it again unless the user asks."
         if not ok:
-            b.failed = "a background command, agent or place line failed: " + told[-400:]
+            b.failed = "a background command, agent, pad or place line failed: " + told[-400:]
         b.feedback.append(told)
 
     async def show(self, source):
@@ -1034,7 +1192,8 @@ class Connection:
             async with asyncio.timeout(60):
                 await sketch.draw(self.provider, subject, show, sketch.beneath(under, at))
         if not mine:
-            self.written = self.answer = "I couldn't draw that."
+            self.written, self.at = "I couldn't draw that.", None
+            self.answer = self.written
 
     async def read(self):
         """Give the planner the window's text with the zoom it asked for."""
@@ -1071,12 +1230,19 @@ class Connection:
             return False
         text = r["question"]
         self.update_drawings(r.get("drawings", []))
+        self.update_pad(r.get("pad", ""))
+        self.override = r.get("override") is True
         self.words += ". " + text
         self.heard += " " + text.lower()
         b.task += f'\nThe user then said: "{text}"'
         b.extra_images += picture.sent(text)
-        note = f'The user just said: "{text}". Follow it now. What it corrects is no longer wanted: do not do that any more, and undo it if it was done. If it is neither a change nor an addition, it is only talk: finish the task without an answer to it.'
+        note = SAID.format(text)
+        if heard := standby.marked(r.get("overheard", "")):
+            note += "\n" + heard
+            self.heard += " " + r["overheard"].lower()
+        self.around = r.get("around", "")
         b.feedback.append(note)
+        b.errand = "said"
         self.steered.append((b, note, text))
         if r.get("now"):
             b.interrupt("steered")
@@ -1091,8 +1257,10 @@ class Connection:
                 try:
                     observed = await self.dispatch(item)
                     result = dict(ok=True, observed=observed, at=time.monotonic())
-                    if item["line"].split()[0] not in ("say", "done", "note", "wait"):
+                    if (verb := item["line"].split()[0]) not in ("say", "done", "note", "wait"):
                         self.failure = ""  # The model found another way.
+                    if verb not in ("say", "done", "wait", "inspect", "resume", "recall"):
+                        self.did.append(item["line"][:200])
                 except (
                     ValueError,
                     RuntimeError,
@@ -1101,6 +1269,7 @@ class Connection:
                     TimeoutError,
                 ) as exc:
                     self.failure = str(exc)[:200] or "Input timeout"
+                    self.did.append(f"{item['line'][:200]} (failed: {self.failure[:80]})")
                     if (apps := self.desktop.apps) and self.session.planning:
                         self.desktop.apps = None
                         self.session.planning.feedback.append(
@@ -1125,7 +1294,7 @@ class Connection:
             self.answer = d["text"]
             self.view()
         elif kind == "error":
-            self.error = d["message"]
+            self.error, self.code = d["message"], d.get("code")
         elif kind == "task.updated" and d["state"] == "done":
             notes = d.get("notes") or []
             self.summary = notes[-1] if notes else ""
@@ -1157,15 +1326,19 @@ class Connection:
         self.written = self.answer = self.summary = self.error = self.opened = (
             self.last
         ) = ""
-        self.failure = ""
+        self.failure = self.code = ""
         self.declined = self.over = False
+        self.did = [r["progress"]] if r.get("progress") else []
+        begun, why = False, "the user stopped it"
         self.before_no = 0  # How much was said before the user declined.
         self.steered = []
         self.ink = []
         self.sketches = []
         self.notes = []  # What happened in the background, for the user.
         self.closed = None  # The turn that closed something.
+        self.override = r.get("override") is True
         self.phone = r.get("phone")
+        self.at = None
         self.keep = self.dictates = False  # dictates: this very task began the dictation.
         self.shown = (r.get("shown") or {}).get("text", "")
         self.size = [1, 1]
@@ -1173,8 +1346,9 @@ class Connection:
         watcher = None
         try:
             text = self.words = r["question"]
-            self.heard = " ".join([text, *(content for _, content in r.get("history", [])[-6:])]).lower()
-            if r.get("mode") == "drive" and r.get("drive_consent") is True and not r.get("event"):
+            self.heard = " ".join([text, *(content for _, content in r.get("history", [])[-6:]), r.get("overheard", "")]).lower()
+            going = not (self.event or self.quiet) and resumes(text) and bool(self.unfinished())
+            if r.get("mode") == "drive" and r.get("drive_consent") is True and not r.get("event") and not going:
                 reply = None
                 if self.abilities and not self.quiet:
                     try:
@@ -1191,7 +1365,7 @@ class Connection:
                     found := await self.abilities.take(text, (await query("activewindow")).get("class", ""))
                 ):
                     name, do = found
-                    if name == abilities.LIGHTS:
+                    if name in (abilities.LIGHTS, abilities.MUSIC):
                         self.emit(id=self.key, action="ability", label=name.capitalize(), detail="")
                         try:
                             await self.alexa.say(do)
@@ -1210,19 +1384,24 @@ class Connection:
                             self.view(done=True)
                             return
             await self.setup(r)
-            context = f"{compositor.about()} Now: {time.strftime('%A %-d %B %Y, %H:%M')}. Recent conversation including any unsuccessful attempts:\n"
-            context += "\n".join(
-                f"{role}: {content[:300]}"
-                for role, content in r.get("history", [])[-6:]
-            )
-            await self.receive("memory.set", text=context[:1500])
+            context = f"{compositor.about()} Now: {time.strftime('%A %-d %B %Y, %H:%M')}."
+            if not (talk := transcript.marked(r.get("talk", ""))) and r.get("history"):
+                context += " Recent conversation including any unsuccessful attempts:\n" + "\n".join(
+                    f"{role}: {content[:230]}" for role, content in r["history"][-6:]
+                )
+            await self.receive("memory.set", text=context)
             s = self.session
+            self.around = r.get("around", "")
+            s.talk = "\n\n".join(filter(None, (talk, "" if self.screen.local or r.get("overheard") else standby.offered(self.around))))
             self.update_drawings(r.get("drawings", []))
             s.progress = r.get("progress", "")
             s.agents = "" if self.screen.local else agents.told(r) + f"\nYour fast mode is {'on' if r.get('fast') else 'off'}." * (
-                not self.provider.name.startswith("claude-cli:")) + abilities.told() + alexa.told()
+                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + abilities.told() + alexa.told(self.alexa.known if self.alexa else ())
             s.kept = "" if self.screen.local else memory.told()
+            self.update_pad(r.get("pad", ""))
+            s.overheard = standby.marked(r.get("overheard", ""))
             s.event = self.event
+            s.left = self.told_left(going) if s.mode == "drive" else ""
             s.pictures = picture.sent(text, r.get("history", []))
             s.shown = self.shown and (
                 f"Your text is on the screen since {r['shown']['seconds']:.0f} s: {self.shown[:400]!r}. If it is no longer needed "
@@ -1235,6 +1414,9 @@ class Connection:
             watcher = asyncio.create_task(self.pump())
             pointer = await query("cursorpos") if s.mode == "drive" else None
             s.request_pointer = pointer
+            if going and s.mode == "drive" and (words := self.take_up()):
+                text = f'{words}\nThe user then said: "{text}"'
+            begun = s.mode == "drive"
             await self.receive(
                 "input.text.append",
                 text=text,
@@ -1250,6 +1432,7 @@ class Connection:
             if not (self.declined or self.error or self.failure):
                 await asyncio.gather(*self.sketches)
             if self.declined:
+                why = f"the user did not allow this: {s.question or 'a step'}"
                 self.answer = "Cancelled."
                 self.view(done=True)
                 return
@@ -1257,7 +1440,9 @@ class Connection:
                 raise ValueError(self.failure or self.error)
             if not self.written and (said := " ".join(filter(None, self.notes))):
                 self.written = self.answer = said
-            if self.answer and not self.written and (
+            if self.last == "ignored" and not self.written:
+                self.answer = standby.NOT_ME
+            elif self.answer and not self.written and (
                 s.mode == "guide" or not (self.last or r.get("late")) or len(self.answer.split()) > 30
             ):
                 # The reply itself came as a say or a long done line. Never lose an answer.
@@ -1273,13 +1458,18 @@ class Connection:
                     self.answer = "Done."
                 else:
                     self.answer = "No action taken."
+            asked = self.written.rstrip().endswith("?") and (self.did or not self.left)
+            why = f"you asked them {self.written[-300:]!r}" if asked else ""
             self.view(done=True)
         except Exception as exc:  # noqa: BLE001 - report session failures to the bar
             reason = str(exc)[:240] or "Freefall could not finish the task."
             self.ink.clear()
-            question = reason + " What should I try instead?"
+            why = "it failed: " + reason
+            limit = self.code in LIMITS and not self.failure
+            question = "This takes longer than usual. Should I go on?" if limit else reason + " What should I try instead?"
             if (
-                (self.failure or self.error)
+                not limit
+                and (self.failure or self.error)
                 and not self.quiet
                 and not self.declined
                 and not any(
@@ -1332,9 +1522,12 @@ class Connection:
                         line = raw.split("?")[0].strip().removeprefix("say ").strip('"')
                         if "?" in raw and 5 < len(line) < 220 and "\n" not in line:
                             question = line + "?"
-            self.written = self.answer = question
+            self.written, self.at = question, None
+            self.answer = question
             self.view(done=True, failure=reason)
         finally:
+            if begun and why and not (self.quiet or self.event):
+                self.left = dict(words=self.words, did=self.did, why=why, declined=self.declined, at=time.monotonic())
             for task in self.sketches:
                 task.cancel()
             if watcher:

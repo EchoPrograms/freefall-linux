@@ -24,7 +24,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib
 
+import compositor
 import laptop_screen
+import notepad
+from details import PLANS, remaining
 from lockscreen import locked
 from name import NAME
 from panel import BUSY, OPEN, question, tasks, words
@@ -37,6 +40,23 @@ PACE = 300_000  # Bytes a second for a drawing while it grows: the phone may be 
 AHEAD = 0.8  # Seconds of speech that the phone gets before they are due.
 PICTURES, KEPT = 4, 50  # Of one message, and on the disk.
 RATE = 24000
+
+
+# The buttons of the control pad. As in abilities.py, which needs the bundled Python and the bar has the system's.
+PAD = {
+    "volume up": ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "5%+"],
+    "volume down": ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"],
+    "mute": ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+    "play pause": ["playerctl", "play-pause"],
+    "next track": ["playerctl", "next"],
+    "previous track": ["playerctl", "previous"],
+    "previous workspace": ["@workspace", "e-1"],
+    "next workspace": ["@workspace", "e+1"],
+    "next window": ["@cycle"],
+    "fullscreen": ["@fullscreen"],
+    "brightness up": None,
+    "brightness down": None,
+}
 TEXT = {".md": "markdown", ".markdown": "markdown", ".html": "html", ".htm": "html"}
 PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
@@ -104,6 +124,22 @@ def picture(data):
         return None
 
 
+def sp_run(cmd):
+    return sp.run(cmd, capture_output=True, text=True, timeout=3, check=True).stdout
+
+
+def sounds():
+    """The laptop's volume in percent and what it plays. What cannot be told is left out."""
+    out = {}
+    with suppress(OSError, ValueError, IndexError, sp.SubprocessError):
+        words = sp_run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]).split()  # Volume: 0.40 [MUTED]
+        out.update(volume=round(float(words[1]) * 100), muted="[MUTED]" in words)
+    with suppress(OSError, ValueError, sp.SubprocessError):
+        state, title, artist = sp_run(["playerctl", "metadata", "--format", "{{status}}\t{{title}}\t{{artist}}"]).strip("\n").split("\t")[:3]
+        out.update(plays=state == "Playing", playing=" · ".join(filter(None, (title, artist)))[:200])
+    return out
+
+
 def row(key, item, job):
     name, meta, line = words(item, job)
     return dict(id=key, name=name, state=item.get("state", "working"), meta=meta, line=line)
@@ -142,6 +178,10 @@ class Remote:
         self.here = not self.place.exists()  # They talked or typed at the laptop last, or not at all yet.
         self.speech_speed = 100
         self.tts = True  # Whether the phone speaks.
+        self.noting = False  # The phone shows the notepad.
+        self.companion = False  # It is a control pad: voice and microphone are at the laptop.
+        self.folded = False  # The bar went to the side for that.
+        self.sounds = {}
 
     @property
     def on(self):
@@ -196,6 +236,7 @@ class Remote:
         self.locked = locked()
         self.screen = laptop_screen.visible()
         self.checked = time.monotonic()
+        self.noting = self.companion = False
         self.listing, self.opened = False, ""  # What of the tasks the phone looks at.
         self.pictures = []  # Those of the message that comes next. None: one that could not be read.
         self.speech_speed = 100
@@ -252,6 +293,9 @@ class Remote:
         if link is None or link is not self.link:
             return False
         self.link = None
+        self.noting = self.companion = False
+        if self.folded:  # It may only have lost the network.
+            GLib.timeout_add_seconds(GRACE, self.unfold)
         with suppress(OSError):
             link.shutdown(socket.SHUT_RDWR)
         with suppress(Full):
@@ -367,9 +411,11 @@ class Remote:
         if link is not self.link:
             return False
         bar, op, on = self.bar, r.get("op"), r.get("on") is True
-        if op in ("tasks", "task"):  # Looking is not using it.
+        if op in ("tasks", "task", "notes"):  # Looking is not using it.
             if op == "tasks":
                 self.listing = on
+            elif op == "notes":
+                self.noting = on
             else:
                 self.opened = r["id"] if isinstance(r.get("id"), str) else ""
             self.sent.pop(op, None)  # Asked again: told again.
@@ -378,9 +424,14 @@ class Remote:
             speed = r.get("speechSpeed")
             if isinstance(speed, int) and speed in range(75, 201, 5):
                 self.speech_speed = speed
-        if op == "mic" and on:
+        if op == "mic" and on and r.get("standby") is True:
+            if not self.here:
+                bar.rest()
+        elif op == "mic" and on:
             self.to_phone()
-            if not bar.listening:
+            if bar.standby:
+                bar.wake()
+            elif not bar.listening:
                 bar.authorize("")
         elif op == "mic":
             if not self.here and bar.listening:
@@ -392,7 +443,8 @@ class Remote:
             elif op == "tell":
                 self.tell_task(r.get("id"), text, pictures)
             else:
-                self.to_phone()
+                if r.get("stay") is not True:
+                    self.to_phone()
                 if text:
                     self.heard(text, True)
                 if bar.confirmation and not pictures:
@@ -407,6 +459,22 @@ class Remote:
             bar.select_model(r.get("scope"), r["id"])
         elif op == "stop":
             bar.cancel_turn()
+        elif op == "override":
+            if on and self.locked:
+                self.error("The laptop is locked.")
+            else:
+                bar.set_override(on)
+        elif op == "companion":
+            self.control(on, r.get("independent") is True)
+        elif op == "laptop":
+            self.at_laptop(r)
+        elif op == "do" and r.get("name") in PAD:
+            if self.locked:
+                self.error("The laptop is locked.")
+            else:
+                threading.Thread(target=self.press, args=(r["name"],), daemon=True).start()
+        elif op == "screen":
+            threading.Thread(target=self.switch, args=("on" if on else "off",), daemon=True).start()
         elif op == "hush":
             bar.stop_speech()
         elif op == "clear":
@@ -418,6 +486,85 @@ class Remote:
         bar.active = time.monotonic()
         bar.refresh()
         return False
+
+    def switch(self, action):
+        """The laptop's own screen. It takes a moment, so not on the main loop."""
+        try:
+            laptop_screen.change(action)
+        except (OSError, ValueError, sp.SubprocessError):
+            GLib.idle_add(self.error, "The laptop's screen could not be switched.")
+        self.checked = 0  # Look at once.
+
+    def control(self, on, independent=False):
+        """The phone becomes a control pad, or is the whole Freefall again."""
+        bar, was = self.bar, self.companion
+        self.companion = on
+        for ev in ("companion", "plans"):
+            self.sent.pop(ev, None)
+        if not on:
+            self.unfold()
+            return
+        listening = bar.listening
+        if independent:
+            self.to_phone()
+        elif self.on:
+            self.to_laptop()
+            if listening:  # The laptop's microphone goes on where the phone's was.
+                bar.authorize("")
+        if not bar.tucked:
+            bar.tuck(True)
+            self.folded = True
+        if not was:
+            self.asked_usage = 0
+            threading.Thread(target=self.listen_in, args=(self.link,), daemon=True).start()
+
+    def unfold(self):
+        if self.folded and not self.companion:
+            self.folded = False
+            if self.bar.tucked:
+                self.bar.tuck(False)
+        return False
+
+    def listen_in(self, link):
+        while self.companion and self.link is link:
+            self.sounds = sounds()
+            time.sleep(1)
+
+    def at_laptop(self, r):
+        """The laptop's own microphone and voice, which stay there."""
+        bar, mic = self.bar, r.get("mic")
+        if mic == "on" and bar.standby:
+            bar.wake()
+        elif mic == "on" and not bar.listening or mic == "off" and bar.listening:
+            bar.toggle()
+        elif mic == "standby":
+            bar.rest()
+        if isinstance(r.get("sound"), bool) and self.here and r["sound"] != bar.tts:
+            bar.speak_toggle()
+
+    def press(self, name):
+        try:
+            if PAD[name] is None:
+                laptop_screen.brightness(name)
+            else:
+                sp_run(compositor.argv(PAD[name]))
+        except (OSError, ValueError, sp.SubprocessError):
+            GLib.idle_add(self.error, f"That did not work: {name}.")
+        self.sounds = sounds()
+
+    def notes(self):
+        """All of them, the last one changed first. None of their text while the laptop is locked."""
+        if self.locked:
+            return []
+        try:
+            return [dict(name=name, text=text) for name, text in reversed(notepad.notes().items())]
+        except (OSError, ValueError):
+            return [dict(name="Notepad", text="It could not be read.")]
+
+    def notepad(self, on):
+        """The assistant opens or closes it there."""
+        self.sent.pop("notepad", None)
+        self.tell(ev="notepad", on=on)
 
     # What the bar shows, told to the phone when it changes.
 
@@ -455,12 +602,22 @@ class Remote:
         working = sum(item.get("state") in BUSY for item, _ in items.values())
         screen = {} if self.screen is None else dict(screen=self.screen)
         self.tell(ev="state", here=self.here, status="On the computer" if self.here else bar.status.get_text(), line=bar.line.get_child().get_text() if bar.line.get_visible() else "",
-                  model=bar.model.get_label().removesuffix(" ▾"), name=NAME, mic=self.on and bar.listening, standby=self.on and bar.standby, busy=busy,
+                  model=bar.model.get_label().removesuffix(" ▾"), name=NAME, mic=self.on and bar.listening, standby=self.on and bar.standby, busy=busy, override=bar.override,
                   working=working, tasks=len(items), **screen)
         if self.listing:
             self.tell(ev="tasks", items=[row(key, *item) for key, item in items.items()])
         if self.opened:
             self.tell(ev="task", id=self.opened, chat=chat(*items.get(self.opened, ())))
+        if self.companion:
+            self.tell(ev="companion", status=bar.status.get_text(), mic=bar.listening, standby=bar.standby, sound=bar.tts, **self.sounds)
+            usage = bar.snapshot.get("usage")
+            plans = [(name, *remaining(key, usage)) for key, name in PLANS.items()]
+            self.tell(ev="plans", items=[dict(name=name, fiveHour=left.get("5h"), week=left.get("week"), text=text) for name, left, text in plans])
+            if now - self.asked_usage > 300 or not self.asked_usage:  # The crew reads it anew at most that often.
+                self.asked_usage = now
+                bar.crew.request({"op": "usage"}, bar.got_usage)
+        if self.noting:
+            self.tell(ev="notes", items=self.notes())
         self.tell(ev="models", **bar.model_options())
         self.tell(ev="usage", fiveHour=bar.left.get("5h"), week=bar.left.get("week"), text=bar.left_text)
         written = bar.ink.written

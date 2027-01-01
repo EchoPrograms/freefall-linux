@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the keyboard dark while Freefall hides the screen
+BindsTo=freefall-curtain.service
+PartOf=freefall-curtain.service
+After=freefall-curtain.service
+ConditionPathExists=/sys/class/leds/asus::kbd_backlight/brightness
+
+[Service]
+RuntimeDirectory=freefall-keyboard
+ExecStart=/usr/bin/python3 %h/.local/opt/freefall/gui/curtain_keyboard.py watch %t/freefall-keyboard
+ExecStopPost=/usr/bin/python3 %h/.local/opt/freefall/gui/curtain_keyboard.py restore %t/freefall-keyboard
+Restart=on-failure
+RestartSec=1

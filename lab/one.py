@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent / "gui"))
-from ahead import composes, reply, stops, while_working
+from ahead import composes, errand, reply, stops, while_working
 from cases import CASES
 
 HOME = Path.home()
@@ -219,6 +219,10 @@ for index, (said, event) in enumerate(conversation()):
                 confirms.append(e["confirm"]["summary"])
                 # Without a planned reply this fails later. Saying yes shows all of them.
                 words = replies.pop(0) if replies else "Yes"
+                while errand(words):  # As in the bar: no answer, so the question stays open.
+                    send(op="beside", id=index, question=words, confirm_id=e["confirm"]["confirm_id"])
+                    confirms.append(words)
+                    words = replies.pop(0) if replies else "Yes"
                 send(op="confirm", id=index, confirm_id=e["confirm"]["confirm_id"], approved=reply(words) is True)
                 if reply(words) is None:
                     steered = True

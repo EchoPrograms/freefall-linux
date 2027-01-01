@@ -105,14 +105,14 @@ public class TasksActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
-        session.tasksUi = render;
+        session.screens.add(render);
         session.started();
         session.watchTasks(true);
         render();
     }
 
     @Override protected void onStop() {
-        session.tasksUi = null;
+        session.screens.remove(render);
         session.watchTasks(false);
         session.stopped(isChangingConfigurations());
         super.onStop();

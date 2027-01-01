@@ -65,6 +65,7 @@ TYPED = {c: (code, 0) for c, code in KEYS.items() if len(c) == 1 and c != "+"} |
 KEYS.update({f"f{i}": 58 + i for i in range(1, 11)})
 # These work inside the field that has the focus and never open another.
 EDITS = {"control", "shift", "delete", "forwarddelete", "home", "end", "left", "right", "up", "down", *"acvxyz"}
+TERMINALS = re.compile(r"kitty|foot|alacritty|ghostty|wezterm|konsole|term", re.I)  # They paste with Shift as well.
 TRANSFORMS = [
     "Normal",
     "90",
@@ -244,12 +245,14 @@ class Desktop:
         p, self.dev = self.dev, None
         self.held.clear()
         if p and p.returncode is None:
+            mark_virtual_input(2)  # That its devices go away counts as input too.
             p.stdin.close()
             try:
                 await asyncio.wait_for(p.wait(), 1)
             except TimeoutError:
                 p.kill()
                 await p.wait()
+            mark_virtual_input()
 
     @staticmethod
     async def can_open(name):
@@ -476,6 +479,11 @@ class Desktop:
         if v == "type":
             if self.held:
                 raise RuntimeError("Release held input before typing")
+            if "paste" in a:
+                await call("wl-copy", "--type", "text/plain;charset=utf-8", data=a["paste"].encode())
+                terminal = TERMINALS.search(self.focus.get("class", ""))
+                await self.send("press", code=KEYS["v"], mods=MODS["control"] | (MODS["shift"] if terminal else 0))
+                return {}
             await self.write(a["text"])
             return {}
         if v == "press" and sorted(a["keys"]) in (["alt", "f4"], ["f4", "option"]):

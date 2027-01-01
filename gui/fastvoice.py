@@ -4,6 +4,8 @@ import asyncio
 import re
 from contextlib import aclosing, suppress
 import memory
+import standby
+import transcript
 from agents import told
 from freefall.types import Message
 
@@ -15,16 +17,19 @@ LOOK = "LOOK"
 # The question filter below is only a guess. The model has the last word.
 LOOK_RULE = (
     " If the question could be about what is in the window in front of the user, or the answer may have changed "
-    f"recently, or it asks you to do something, reply with only {LOOK}."
+    f"recently, or it is about something said before that you do not find in the conversation, or it asks you to do something, or it was probably said to somebody else, reply with only {LOOK}."
 )
 CLAUDE_PROMPT = LOCAL_PROMPT + LOOK_RULE
 PROMPT += LOOK_RULE
 FLASH = "qwen3vl-flash:4b"
+RECENT = 4000  # Characters of the conversation in a quick answer. What needs more goes to the model with the screen.
 
 
 def verbal(r):
     if not r.get("image"):
         return True
+    if r.get("overheard"):  # The words alone do not tell what is asked.
+        return False
     q = r["question"].strip().lower()
     if re.search(
         r"\b(screen|desktop|button|square|shape|icon|tab|background|foreground|website|bar|code|error|text|terminal|mouse|photo|file|folder|color is|browser|window|here|there|this|these|that|those|visible|showing|open|see|looking|app|page|image|picture|video|above|below|cursor|selected|my|our|current|display|highlight|click|type|press|read|draw|find|search|scroll|summari[sz]e)\b",
@@ -44,7 +49,8 @@ def fits(r):
 
 
 def messages(r, local=False):
-    prior = r.get("history", [])
+    talk = transcript.marked(r.get("talk", ""), RECENT if r.get("image") else None)
+    prior = [] if talk else r.get("history", [])
     window = r.get("window")
     # Only Claude and Terra know which window is in front.
     system = PROMPT if not local else CLAUDE_PROMPT if "window" in r else LOCAL_PROMPT
@@ -55,6 +61,10 @@ def messages(r, local=False):
         front = state + "\n\n" + (front or "Question: ")
     if ("window" in r or not local) and (mine := memory.told()):
         front = mine + "\n\n" + (front or "Question: ")
+    if heard := standby.marked(r.get("overheard", "")):
+        front = heard + "\n\n" + (front or "Question: ")
+    if talk:
+        front = talk + "\n\n" + (front or "Question: ")
     return [
         Message("system", system),
         *(Message(role, content) for role, content in prior),

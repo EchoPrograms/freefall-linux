@@ -21,7 +21,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import picture
 import spend
-from ahead import informational, ready, remaining
+import transcript
+from ahead import composes, errand, informational, ready, remaining
 from name import CALL, fit
 
 PROMPT = fit("""You are Freefall Guide on a Linux desktop. Talk to the user, never execute actions.
@@ -352,15 +353,24 @@ class Session:
     async def doze(self, r):
         """Judge whether a sentence means sleep or wake up, see standby.py. Going on standby prepares the second."""
         import standby
+        from conversation import Conversation
 
+        if r.get("guess"):  # Nobody said the name, so two models have to be sure.
+            word = None
+            with suppress(Exception):
+                async with asyncio.timeout(8):
+                    if self.abilities and await self.abilities.asks(r["text"]) >= standby.LIKELY:
+                        p = self.flash or self.provider
+                        p = Conversation(p) if hasattr(p, "_thread_params") else p
+                        word = await standby.judge(lambda m: p.stream(m, images=[]), True, r["text"], r["about"], guess=True)
+            emit(called=word, n=r["n"])
+            return
         kind, asleep = "error", r["op"] == "standby" or r["asleep"]
         prompt = standby.WAKE if asleep else standby.SLEEP
         with suppress(Exception):  # A failed classification keeps the mic on standby.
             async with asyncio.timeout(6):
                 p = self.flash or self.provider
                 if hasattr(p, "_thread_params"):
-                    from conversation import Conversation
-
                     # A new thread for every sentence: no judgement hangs on an earlier one.
                     p, self.judge = self.judge if asleep and self.judge else Conversation(p), None
                 if r["op"] == "called":
@@ -376,8 +386,37 @@ class Session:
                 await p.prepare(prompt)
                 self.judge = p
 
+    async def beside(self, r):
+        """Lights, music and sound next to the running task, which does not notice. False if it is anything else."""
+        from abilities import BESIDE
+        from desktop import call
+
+        text = errand(r["question"])
+        n = self.native
+        # Words for a message are no orders. With a yes or no open, the message is complete.
+        if not text or not self.abilities or r["op"] == "steer" and n and n.key == r["id"] and composes(n.words):
+            return False
+        found = await self.abilities.take(text)
+        if not found or found[0] not in BESIDE:
+            return False
+        name, do = found
+        failed = ""
+        try:
+            await (self.alexa.say(do) if isinstance(do, str) else call(*do))
+        except (RuntimeError, OSError, TimeoutError) as exc:
+            failed = str(exc) or f"I could not do that: {name}."
+        emit(id=r["id"], beside=r["question"], name=name, failed=failed)
+        return True
+
+    async def answered(self, r):
+        """Words that are neither yes nor no while a question is open. If they have nothing to do with it, it stays open."""
+        if not await self.beside(r):
+            emit(id=r["id"], other=r["question"], confirm_id=r["confirm_id"])
+
     async def steer(self, r):
         """Pass speech to the running task, or hand it back if that just ended."""
+        if self.job and not self.job.done() and await self.beside(r):
+            return
         while self.job and not self.job.done():
             if self.native and self.native.steer(r):
                 return
@@ -454,8 +493,11 @@ class Session:
                     else 'Reply conversationally in one short sentence. Use the freefall_commands tool with say "..." only. You have no screen or action tools for this turn.',
                 )
             ]
-            messages.extend(Message(role, content) for role, content in history)
-            messages.append(Message("user", r["question"]))
+            if talk := transcript.marked(r.get("talk", "")):
+                messages.append(Message("user", f"{talk}\n\nRequest: {r['question']}"))
+            else:
+                messages.extend(Message(role, content) for role, content in history)
+                messages.append(Message("user", r["question"]))
             decode = local_reply if self.local else parse
             guard = StreamGuard()
             raw = ""
@@ -586,13 +628,17 @@ class Session:
                 if op == "aside":
                     self.side = asyncio.create_task(self.aside(r))
                     continue
-                if op == "steer":
-                    task = asyncio.create_task(self.steer(r))
+                if op in ("steer", "beside"):
+                    task = asyncio.create_task(self.steer(r) if op == "steer" else self.answered(r))
                     self.steering.add(task)
                     task.add_done_callback(self.steering.discard)
                     continue
                 if op == "heard":
                     self.heard(r)
+                    continue
+                if op == "override":
+                    if self.native:
+                        self.native.set_override(r["on"] is True)
                     continue
                 if op == "ink-clear":
                     if self.native and self.native.session:
@@ -645,7 +691,7 @@ class Session:
                     self.rewarm = asyncio.create_task(self.prepare_claude())
                 if op == "ask":
                     question = r["question"].strip(" .!?,").lower()
-                    subject = drawing(r["question"], self.local)
+                    subject = not r.get("overheard") and drawing(r["question"], self.local)
                     greeting = re.fullmatch(
                         rf"(?:hey|hi|hello|good (?:morning|afternoon|evening))(?:[, ]+(?:there|{CALL}))?",
                         question,

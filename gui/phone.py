@@ -34,7 +34,8 @@ ADDRESS_EVERY, MAINS_EVERY, LID_EVERY, SUSPEND_AFTER, BAR_WAIT = 10, 5, 2, 10, 3
 LOCK_WAIT, UNLOCK_WAIT = 5, 3
 LIVE_EVERY, LIVE_AHEAD = 0.1, 2  # Seconds between pictures, and how many may be under way: more would only make them late.
 MAX_FRAME, HELLO_FRAME = 32 << 20, 16 << 10
-TO_BAR = ("mic", "say", "answer", "stop", "hush", "clear", "sound", "tasks", "task", "tell", "model")
+TO_BAR = ("mic", "say", "answer", "stop", "hush", "clear", "sound", "tasks", "task", "tell", "model",
+          "screen", "override", "companion", "laptop", "do", "notes")
 OWN_EVENTS = ("welcome", "pair", "denied", "lock", "bar")
 LOCK_FIRST = "Unlock the laptop first, the code is shown there."
 kill = os.kill

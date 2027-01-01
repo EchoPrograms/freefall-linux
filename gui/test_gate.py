@@ -7,6 +7,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native
@@ -276,6 +277,27 @@ async def main():
         cmd = parse_line(line, width=1280, height=800)
         assert (await gate.finalize(cmd, await gate.assess(cmd, frame, send))).action == "allow"
     assert asked == ["click 9 9"], asked
+
+    # With the override nothing asks, except for a sentence that still goes on.
+    s.ws, before = SimpleNamespace(override=True, quiet=False, send=Socket().send), getattr(s, "ws", None)
+    upper = []
+
+    async def up(self, cmd, verdict):
+        upper.append(cmd.raw)
+        return False
+
+    parent = native.HyprlandGate.__mro__[1]
+    kept, parent.ask = parent.ask, up
+    for override, quiet, want in ((True, False, "allow"), (True, True, "deny"), (False, False, "deny")):
+        s.ws.override, s.ws.quiet = override, quiet
+        for line in ("click 9 9", 'alexa "unlock the front door"'):
+            upper.clear()
+            over = native.HyprlandGate(s, get_decider("local", cfg))
+            over.confirm = over.ask
+            cmd = parse_line(line, width=1280, height=800)
+            v = await over.finalize(cmd, await over.assess(cmd, frame, send))
+            assert (v.action == "allow") == (want == "allow") == (not upper), (override, quiet, line, v, upper)
+    parent.ask, s.ws = kept, before
 
     # A key held from an earlier line still counts as part of the chord.
     s.held.add("shift")

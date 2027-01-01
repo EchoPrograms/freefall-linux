@@ -206,6 +206,32 @@ def reply(text):
     return True if _YES.fullmatch(text) else None
 
 
+_ERRAND = re.compile(r"\b(?:lights?|lamps?|bulbs?|bright\w*|dim\w*|dark\w*|volume|sound|loud\w*|quiet\w*|(?:un)?mute|music|songs?|track|play|pause|resume)\b")
+
+
+def errand(text):
+    """The words of one small order that may have nothing to do with the running task, like "turn off the lamp". Else ""."""
+    text = text.lower().replace("\u2019", "'").strip(" .!?,")
+    if re.search(r"\b(?:then|next|done|finished)\b", text.replace("next song", "").replace("next track", "")):
+        return ""  # It has its place among the steps of the task.
+    while text != (text := re.sub(r"^(?:and|also|oh)\b[ ,]*", "", _LEAD.sub("", text))):
+        pass
+    return text if _ERRAND.search(text) and not HOLD.search(text) and len(steps(text)) == 1 else ""
+
+
+_RESUMES = re.compile(
+    rf"(?:(?:yes|yeah|yep|sure|ok|okay|alright|please|now|and|so|just|{CALL}|(?:can|could) you|you can)[ ,.]+)*"
+    r"(?:(?:continue|resume|proceed|go on|go ahead|carry on|keep going|try(?: (?:it|that))? again|retry(?: (?:it|that))?|pick up)"
+    r"(?: (?:with )?(?:it|that|this|what you were doing|(?:the|that|your) (?:last |previous |same )?task|(?:from )?where you (?:left off|stopped|were)))?"
+    r"|finish (?:it|that|what you (?:started|were doing)|(?:the|that|your) (?:last |previous )?task))(?:[ ,]+(?:now|please|again|then))*"
+)
+
+
+def resumes(text):
+    """Whether the words only ask to go on with what was not finished."""
+    return bool(_RESUMES.fullmatch(text.lower().replace("\u2019", "'").strip(" .!?,")))
+
+
 def while_working(text):
     """What speech means while a task runs. Only "stop" ends the task.
 

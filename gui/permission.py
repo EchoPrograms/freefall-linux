@@ -3,7 +3,8 @@
 Freefall's own gate cannot see what a click lands on under Wayland, so it asked
 at every click of a task that mentions sending, or after any typing in a
 browser. Accessibility names the control, so that control decides instead.
-Payments, credentials and signatures always ask, as Freefall rules them.
+Payments, credentials and signatures always ask, as Freefall rules them. With the override, a button that only
+the user can press, nothing asks. What is refused without a question stays refused.
 """
 
 import asyncio
@@ -177,6 +178,12 @@ class HyprlandGate(WireGate):
     async def finalize(self, cmd, v):
         """Judge again just before the line runs, by what is there now."""
         frame, context, about = self.seen.pop(id(cmd), (None, "", {}))
+        if "paste" in cmd.args:  # A line before this one may have changed the note.
+            cmd.args.update(agents.parse_line(cmd.raw).args)
+        if cmd.verb == "pad":
+            return replace(v, action="allow", reason="")  # It stays in the notepad.
+        if cmd.verb == "house":
+            return replace(v, action="allow", reason="")  # It only reads.
         if cmd.verb == "agent":
             return replace(v, action="allow", reason="")  # Its own tools screen what it does.
         if cmd.verb == "alexa":
@@ -293,6 +300,9 @@ class HyprlandGate(WireGate):
         return bool(re.fullmatch(r"\W*(?:say\W+)?MACHINE\W*", reply))
 
     async def ask(self, cmd, verdict):
+        ws = getattr(self.s, "ws", None)
+        if getattr(ws, "override", False) and not ws.quiet:  # Not for a sentence that still goes on.
+            return True
         if not verdict.force and await self.machine(cmd, self.el):
             return True
         # They said it already. The very same message a second time is a mistake, though.

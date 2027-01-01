@@ -61,6 +61,7 @@ device) and the token. `key` is the public half of an EC P-256 key in the Androi
 ## Phone to bar (passed on)
 
     {"op":"mic","on":true}         A frames follow until on:false. The bar may switch it off too, see state
+    {"op":"mic","on":true,"standby":true}      the microphone stays on, but only the name counts from now on. Ignored while it is off or the voice is at the laptop
     {"op":"say","text":"..."}      typed instead of spoken
     B {"kind":"picture","mime":"image/jpeg","name":"IMG_1.jpg"}      a picture, sent just before the message that it belongs to
     {"op":"say","text":"...","pictures":2}           with the last 2 pictures (at most 4; 0 or missing: none). text may be "" then
@@ -73,6 +74,16 @@ device) and the token. `key` is the public half of an EC P-256 key in the Androi
     {"op":"sound","on":true}       whether answers are spoken on the phone. On at the start
     {"op":"tasks","on":true}       a screen with the background tasks is visible, on:false when it goes away. Off at the start
     {"op":"task","id":"..."}       the task whose chat is open there, "" for none
+    {"op":"screen","on":false}     switches the laptop's own screen. state follows when it is done, or error
+    {"op":"override","on":true}    nothing asks for permission any more, until on:false or the assistant turns it off. Only for a press of its button
+    {"op":"companion","on":true}   the phone is a control pad: voice and microphone go to the laptop (state: here) and the bar to the side.
+          on:false when the user leaves it. Ends with the connection, so send it again after "bar" up:true.
+          With "independent":true the microphone and voice are on the phone instead
+    {"op":"laptop","mic":"on"}     the laptop's own microphone: on (also ends standby), standby or off. {"op":"laptop","sound":false}: Freefall's voice there
+    {"op":"do","name":"volume up"}      also volume down, mute (toggles), play pause, next track, previous track, previous workspace, next workspace,
+          next window, fullscreen, brightness up, brightness down. Not while locked
+    {"op":"say","text":"...","stay":true}       typed on the control pad: voice and microphone stay at the laptop
+    {"op":"notes","on":true}       the notepad is visible, on:false when it goes away. Off at the start
     A frames
 
 sound, say and mic may include speechSpeed (integer percent, 75 to 200 in steps of 5, default 100).
@@ -82,13 +93,13 @@ mic on:true and say also bring the voice to the phone when it is at the laptop (
 
 ## Bar to phone (passed on)
 
-    {"ev":"state","status":"Listening","line":"open the report","model":"Codex Terra","name":"Freefall","mic":true,"standby":false,"busy":false,"here":false,"working":1,"tasks":3,"screen":true}
+    {"ev":"state","status":"Listening","line":"open the report","model":"Codex Terra","name":"Freefall","mic":true,"standby":false,"busy":false,"here":false,"working":1,"tasks":3,"screen":true,"override":false}
           after connecting and whenever any of it changes. line: what it does right now, may be "". mic: whether the bar takes microphone sound.
           When it turns false, the phone stops recording (the user said "mute"). standby: after a while without talk, or when the user says
           "stop listening", only its name counts. The phone then sends A frames only while there is sound, 0.6 s before to 1.2 s after it.
           here: the user did not talk or type on the phone last, so it gives no notice of messages. Microphone, speech and marks are there. The phone still gets the words
           working: background agents and commands that are starting or working. tasks: all of them. screen: whether the laptop's own
-          screen is lit, left out when that is unknown
+          screen is lit, left out when that is unknown. override: nothing asks for permission
     {"ev":"tasks","items":[{"id":"a1","name":"Tidy notes","state":"working","meta":"Opus 5.6 · high · 2 min","line":"Reading files"}]}
           only while asked for, whenever it changes. The agents and commands of the desktop panel, in its order and words. state:
           starting, working, waiting, done, failed or stopped. For a command, name is the command
@@ -96,6 +107,12 @@ mic on:true and say also bring the voice to the phone when it is at the laptop (
           last 3000 characters of a command). An agent: the request, the messages both ways, open questions, and the result at the end.
           chat [] : there is no such task any more
           What the user sent with pictures has one line "Picture from the user: <path>" for each at its end
+    {"ev":"notes","items":[{"name":"Mail to Bo","text":"Hi Bo,..."}]}      only while asked for, whenever it changes. All notes, the last one
+          changed first. Empty while the laptop is locked
+    {"ev":"companion","status":"Listening","mic":true,"standby":false,"sound":true,"volume":40,"muted":false,"playing":"Song · Band","plays":true}
+          only in companion mode, whenever it changes: the laptop itself, while state is about the phone. The last four are left out while unknown
+    {"ev":"plans","items":[{"name":"Codex","fiveHour":70,"week":null,"text":"..."}]}       only in companion mode: what is left of both, as in usage
+    {"ev":"notepad","on":true}     the assistant opens the notepad on the phone, on:false closes it
     {"ev":"models","guide":[{"id":"claude","label":"Claude Haiku"}],"agent":[{"id":"auto","label":"Automatic"}],"guideSelected":"claude","agentSelected":"auto"}
           after connecting and when choices change. Options come from the bar. Selection applies to new work, so state.model can still show the guide model running now.
     {"ev":"usage","fiveHour":50,"week":82,"text":"Codex usage\n5-hour: 50% left, resets 18:23\nWeekly: 82% left, resets Mon"}

@@ -8,6 +8,7 @@ from pathlib import Path
 from freefall.providers.base import StreamTiming
 from freefall.providers.chatgpt import ALLOWED_ITEMS, ProviderError
 from spend import spent
+from transcript import once
 
 FAST = Path.home() / ".config/freefall/guide-fast"  # The bar makes and removes it.
 
@@ -27,7 +28,7 @@ class Thread:
         self.clear()
 
     def clear(self):
-        self.client = self.params = self.id = None
+        self.client = self.params = self.id = self.told = None
         self.turns = 0
 
     async def start(self, client, params):
@@ -110,6 +111,7 @@ class Conversation:
                     + "\nCurrent question: "
                     + text
                 )
+            text, told = once(text, self.thread.told)
             start = time.monotonic()
             result = await client.request(
                 "turn/start",
@@ -165,6 +167,7 @@ class Conversation:
                         raise ProviderError("Codex did not finish this reply")
                     complete = True
                     self.thread.turns += 1
+                    self.thread.told = told
                     seconds = time.monotonic() - start
                     if not usage:  # It can follow the completion.
                         with suppress(TimeoutError, KeyError, TypeError):

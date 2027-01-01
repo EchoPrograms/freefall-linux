@@ -143,8 +143,8 @@ for text in ["Log in.", "Turn it on", "Turn it off.", "Scroll up", "Sign out", "
     assert not unfinished(text), text
 from ahead import dictates, sends
 
-for text in ["Tell Maya I'm late", "Text mum that I'm on my way", "Send hi to Robin", "Send it", "Okay, send it.", "Prompt this agent to fix it", "Open Discord and message Bo hello",
-             "Can you let Robin know I'm late", "Write Maya that I'm late and send it", "Don't send it yet. Okay, now send it", "Reply yes", 'The user then said: "send that"']:
+for text in ["Tell Maya I'm late", "Text mum that I'm on my way", "Send hi to Parker", "Send it", "Okay, send it.", "Prompt this agent to fix it", "Open Discord and message Bo hello",
+             "Can you let Parker know I'm late", "Write Maya that I'm late and send it", "Don't send it yet. Okay, now send it", "Reply yes", 'The user then said: "send that"']:
     assert sends(text), text
 for text in ["Write a reply saying yes", "Tell me the time", "Ask me first", "What does this message say?", "Tell Maya I'm late but don't send it yet", "Open my last message",
              "Draft an email to Bo", "Write this", "Open the text editor", "Type it without sending it"]:

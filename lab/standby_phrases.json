@@ -1,0 +1,253 @@
+{
+ "dev": {
+  "do": [
+   "Open Firefox.",
+   "Scroll down a bit.",
+   "Can you open my email and read me the latest message?",
+   "What's the weather going to be like tomorrow?",
+   "Make a page about otters. I want it to have a red title. And a photo.",
+   "Close this window.",
+   "Search for flights to Denver next weekend.",
+   "Turn the volume up.",
+   "Start a new agent to fix the login bug in my project.",
+   "Go to YouTube and play some lo-fi music.",
+   "Take a screenshot and put it in my documents folder.",
+   "How much of my Codex usage is left this week?",
+   "Turn off the living room lights.",
+   "Summarize this page for me.",
+   "Set the brightness to thirty percent.",
+   "Click on the second result.",
+   "Delete the last three files in my downloads folder.",
+   "Tell the agent that the button is still misaligned on mobile.",
+   "Switch to the other desktop and bring up the terminal.",
+   "What does this error on my screen mean?",
+   "Write a reply saying that I'll be there at five, and then send it.",
+   "Um, can you, uh, find the pdf I downloaded yesterday and open it?",
+   "Highlight the part of this article that talks about cost.",
+   "What is my agent working on right now?",
+   "Draw a circle around the save button."
+  ],
+  "no": [
+   "Can you pass me the salt?",
+   "Did you close the back door?",
+   "I'm going to the store, do you need anything?",
+   "Yeah, I told her we would be there around seven.",
+   "Don't forget to like and subscribe, and click the link in the description below.",
+   "Alexa, turn off the kitchen lights.",
+   "Hey Siri, set a timer for ten minutes.",
+   "Can you open the window, it's really hot in here.",
+   "So then he goes and deletes the whole database, can you believe it?",
+   "I think I should probably open an issue for that.",
+   "Hmm, where did I put that file.",
+   "Okay.",
+   "Thank you.",
+   "Yes, exactly, and that's why the numbers were off last quarter.",
+   "Mom, can you pick me up at five?",
+   "In today's video we are going to look at how to install Arch Linux.",
+   "Let me just open this real quick and see what it says.",
+   "Can you hear me? You're breaking up.",
+   "Could you send me the slides after the meeting?",
+   "What do you want for dinner?",
+   "No, no, turn left here, not right.",
+   "The assistant I use opens apps when I talk to it.",
+   "Come here, buddy. Sit. Good boy.",
+   "I need to finish this report by Friday.",
+   "Play it again, that was hilarious.",
+   "What time are you coming home?",
+   "Please hold while we connect you to an agent.",
+   "And that's how you open a pull request on GitHub.",
+   "Shh, be quiet, the baby is sleeping.",
+   "Why won't this stupid thing open.",
+   "You should search for a cheaper one online.",
+   "Tell him to call me back.",
+   "Can you help me carry this?",
+   "If you go to settings and click on privacy you can turn it off.",
+   "I love this song.",
+   "He said open the door."
+  ]
+ },
+ "held": {
+  "do": [
+   "Open up Spotify and shuffle my liked songs.",
+   "What's on my calendar today?",
+   "Go back to the previous page.",
+   "Pause the music.",
+   "Compare these two laptops on the screen and tell me which one has the better battery.",
+   "Find me a recipe for banana bread and leave it open.",
+   "Move this window to workspace two.",
+   "Remind me what the last agent said about the tests.",
+   "Make the text on this page bigger.",
+   "Create a new folder called taxes on my desktop and put all the receipts in it.",
+   "Look up how tall the Eiffel Tower is.",
+   "Type hello world into the search box.",
+   "Stop the agent that's working on the website.",
+   "Run the tests again and tell me if they pass.",
+   "Dim the bedroom lamp to twenty percent.",
+   "I want you to go through my unread emails, and archive everything that's a newsletter.",
+   "Which of these tabs is playing sound?",
+   "Zoom in on the map.",
+   "Translate the selected paragraph into Spanish.",
+   "Is my laptop charging?"
+  ],
+  "no": [
+   "Can you turn that down, I'm on the phone.",
+   "Did you see the game last night?",
+   "Go grab the other box from the car.",
+   "Okay Google, what's the weather?",
+   "Then I clicked on it and the whole thing froze.",
+   "Would you like to open an account with us today?",
+   "Press one for English.",
+   "We should book the flights tonight.",
+   "Can you close the door behind you?",
+   "Read chapter four for homework tomorrow.",
+   "Oh wow, look at that.",
+   "I'll send you the document in a minute.",
+   "Where are my keys?",
+   "Next, open the terminal and type sudo pacman.",
+   "How was your day?",
+   "Stop it, that tickles.",
+   "She asked the assistant to delete her email and it did.",
+   "Could you share your screen?",
+   "Turn around and let me see the back.",
+   "Right, let's move on to the next item on the agenda.",
+   "Now I have to restart this whole thing again.",
+   "Could you look over my essay when you have time?",
+   "The computer does everything I say now, it's kind of crazy.",
+   "What does he want?",
+   "Take out the trash, please.",
+   "Make sure you save your work before you leave, everyone.",
+   "I wonder what the capital of Mongolia is.",
+   "One sec, somebody's at the door.",
+   "Set the table, dinner's almost ready.",
+   "Can you start the car?"
+  ]
+ },
+ "new": {
+  "do": [
+   "Bring up my notes app.",
+   "Move the mouse to the top left corner and right click.",
+   "Close all the tabs except this one.",
+   "Look up the opening hours of the library downtown.",
+   "Text Maya that I'm running ten minutes late.",
+   "What's the title of the page I'm on?",
+   "Skip this song.",
+   "Make me a chart from the numbers in this spreadsheet.",
+   "How many unread emails do I have?",
+   "Rename that folder to invoices.",
+   "Lock the screen.",
+   "Start an agent that writes tests for the parser, and tell me when it's done.",
+   "Copy this address and paste it into maps.",
+   "Turn on the desk lamp.",
+   "Go full screen."
+  ],
+  "no": [
+   "First, you want to open up your settings, then scroll down to privacy.",
+   "Now click on the blue button in the top right corner, and you should see this window.",
+   "Go ahead and pause the video here and try it yourself.",
+   "Can you grab me a coffee while you're up?",
+   "Delete that photo, I look awful.",
+   "Look up when you cross the street.",
+   "What did the doctor say?",
+   "Send me a text when you get home.",
+   "Then type your name and hit enter, like I'm doing here.",
+   "Hey Cortana, open Word.",
+   "Turn it off, please, I'm trying to sleep.",
+   "Could you scroll back up to the last slide, Tom?",
+   "So my agent called and said the house is sold.",
+   "Open your books to page forty two.",
+   "Search party's leaving at nine.",
+   "Write that down so you don't forget.",
+   "Okay, so what are we doing this weekend?",
+   "I closed the tab by accident.",
+   "You can start whenever you're ready.",
+   "Make a wish and blow out the candles!"
+  ]
+ },
+ "ctx": [
+  [
+   "Make the title blue instead.",
+   "Last exchange, 25 s ago. User: \"Make a page about otters\" Freefall: \"The page is open.\"",
+   "do"
+  ],
+  [
+   "Can you make it a bit bigger?",
+   "Last exchange, 30 s ago. User: \"Put the sunset picture in the top right corner\" Freefall: (done)",
+   "do"
+  ],
+  [
+   "Can you make it a bit bigger?",
+   "Heard shortly before: \"How does the dress fit?\" \"It's a little tight around the arms.\"",
+   "no"
+  ],
+  [
+   "Also check if the tests pass.",
+   "Freefall is working on: \"Fix the login bug in my project\"",
+   "do"
+  ],
+  [
+   "What time is it?",
+   "Heard shortly before: \"Are you guys ready?\" \"We should leave soon.\"",
+   "no"
+  ],
+  [
+   "Send it to me.",
+   "Heard shortly before: \"I took some great photos last night.\"",
+   "no"
+  ],
+  [
+   "And what about Saturday?",
+   "Last exchange, 22 s ago. User: \"What's the weather tomorrow\" Freefall: \"Tomorrow it is 12 degrees and dry.\"",
+   "do"
+  ],
+  [
+   "And what about Saturday?",
+   "Heard shortly before: \"I can't make it on Friday, sorry.\" \"No problem.\"",
+   "no"
+  ],
+  [
+   "Pause it.",
+   "Last exchange, 40 s ago. User: \"Play some lofi music\" Freefall: (done)",
+   "do"
+  ],
+  [
+   "Go to the next one.",
+   "Last exchange, 35 s ago. User: \"Open my unread emails\" Freefall: (done)",
+   "do"
+  ],
+  [
+   "Go to the next one.",
+   "Heard shortly before: \"This exit is closed.\" \"Okay, where do I get off then?\"",
+   "no"
+  ],
+  [
+   "Be quiet, I'm on a call.",
+   "Last exchange, 25 s ago. User: \"Read this article\" Freefall: \"The article says that...\"",
+   "stop"
+  ],
+  [
+   "Stop listening for now.",
+   "",
+   "stop"
+  ],
+  [
+   "That looks great.",
+   "Last exchange, 25 s ago. User: \"Make a page about otters\" Freefall: \"The page is open.\"",
+   "no"
+  ],
+  [
+   "Yes.",
+   "Heard shortly before: \"Are you coming with us?\"",
+   "no"
+  ],
+  [
+   "Can you open",
+   "",
+   "no"
+  ],
+  [
+   "I want you to",
+   "Last exchange, 60 s ago. User: \"Open Firefox\" Freefall: (done)",
+   "no"
+  ]
+ ]
+}

@@ -34,7 +34,12 @@ app.stop = lambda p: None
 app.background = lambda fn: None
 app.PER_WORD, app.MIN_READ, app.AFTER_READ, app.QUESTION = 0.05, 0.3, 0.2, 1.5
 app.LINGER, app.HOLD, app.TICK = 0.4, 0.3, 0.02
+app.TUCKED = tmp / "tucked"
+app.TUCKED.write_text("left 300")
 g = app.init()
+assert g.tab.get_visible() and not g.panel.get_visible() and g.side == "left"  # As the last bar was left.
+g.tuck(False)
+assert g.panel.get_visible() and not g.tab.get_visible() and not app.TUCKED.exists()
 
 
 def running():
@@ -217,13 +222,40 @@ g.clear()
 idle(0.3)
 assert "ink-gone" in [m["op"] for m in sent()]
 
+# A light is switched while a task runs, or while it waits for a yes: both go on.
+task("Fill in the form")
+hear(text="Turn off the lamp.")
+assert [(m["op"], m["question"]) for m in sent()] == [("steer", "Turn off the lamp.")]
+worker(beside="Turn off the lamp.", name="house lights", failed="")
+assert g.acting and g.prompt == "Fill in the form" and g.transcript.said[-1][2] == "Done: house lights."
+worker(confirm=dict(confirm_id=7, summary="Send the form?"))
+hear(speaking=True)
+hear(text="Turn off the lamp.")
+assert [(m["op"], m.get("confirm_id")) for m in sent()] == [("beside", 7)] and g.confirmation == 7
+worker(beside="Turn off the lamp.", name="house lights", failed="")
+assert g.confirmation == 7 and g.notice.get_visible() and [e[2] for e in g.transcript.said[-2:]] == ["Turn off the lamp.", "Done: house lights."]
+hear(text="Turn on light mode.")
+sent()
+worker(other="Turn on light mode.", confirm_id=7)  # It was an answer after all.
+assert not g.confirmation and [(m["op"], m.get("approved")) for m in sent()] == [("confirm", False), ("steer", None)]
+worker(confirm=dict(confirm_id=8, summary="Send the form?"))
+hear(text="Yes but add my name")
+assert [(m["op"], m.get("approved")) for m in sent()] == [("confirm", False), ("steer", None)]
+g.cancel_turn()
+sent()
+
 # A message being asked for: nothing said before dictation begins is classified.
 task("Prompt this agent to fix the bar")
-for words in ["It should be quiet.", "What are you doing?", "No, actually make it blue.", "Yeah that looks good."]:
+phone = []
+g.remote.heard = lambda text, final: phone.append((text, final))
+sentences = ["It should be quiet.", "What are you doing?", "No, actually make it blue.", "Yeah that looks good."]
+for words in sentences:
     hear(text=words)
 assert [m["text"] for m in sent("called")] == ["It should be quiet."]
 worker(called=None, n=g.judgements)
 assert [(m["op"], m["now"]) for m in sent()] == [("steer", False)] * 4
+assert phone == [(text, True) for text in sentences], phone
+del g.remote.heard
 hear(text="Stop.")
 assert "cancel" in [m["op"] for m in sent()]
 
@@ -364,16 +396,50 @@ for words in ("Stop listening", "Hey, can you stop listening?", "Mute for a seco
     hear(candidate="open a browser")
     hear(text="open a browser")
     assert not [m for m in sent() if m["op"] != "ink-gone"]  # Text may fade meanwhile.
-    hear(text="I'm working on this Freefall thing")
+    hear(text="I was listening to the radio")
     worker(called=None, n=g.judgements)
     assert g.standby and not sent("ask","steer")
-    hear(text="Freefall")
-    worker(called="listen", n=g.judgements)
-    assert not g.standby and not sent("ask","steer")
+    hear(text="Freefall")  # Its name is enough, without a model.
+    assert not g.standby and not sent("ask","steer","called")
 g.rest()
+phone.clear()
+g.remote.heard = lambda text, final: phone.append((text, final))
 hear(text="Freefall, open Firefox")
-worker(called="do", n=g.judgements)
-assert not g.standby and [m["question"] for m in sent("steer")] == ["open Firefox"]
+hear(text="Show the bookmarks.")
+assert phone == [("open Firefox", True), ("Show the bookmarks.", True)], phone
+del g.remote.heard
+assert not g.standby and [m["question"] for m in sent("steer")] == ["open Firefox", "Show the bookmarks."]
+# The listener hears the name before the sentence ends: awake at once, and the rest is a request.
+g.rest()
+hear(speaking=True)
+hear(called=True)
+assert not g.standby and g.partial and not sent("ask", "steer", "called")
+hear(text="Free fall, open Firefox")
+hear(speaking=False)
+assert [m["question"] for m in sent("steer")] == ["open Firefox"]
+# Only the name, written wrong in the end. What comes next is a request as it is.
+for words in ("Free fall.", "Breathe on."):
+    g.rest()
+    hear(speaking=True)
+    hear(called=True)
+    hear(text=words)
+    hear(speaking=False)
+    assert not g.standby and not g.partial and not sent("ask", "steer", "called"), words
+    hear(text="Open Firefox.")
+    assert [m["question"] for m in sent("steer")] == ["Open Firefox."]
+# A name in a sentence that is never written does not change the next one. Awake or muted, it means nothing.
+g.rest()
+hear(speaking=True)
+hear(called=True)
+hear(speaking=False)
+hear(called=True)
+hear(text="Look up.")
+assert [m["question"] for m in sent("steer")] == ["Look up."] and not g.standby
+g.rest()
+g.mute()
+hear(called=True)
+assert not g.listening and g.asleep
+microphone()
 g.rest()
 hear(text="Start listening again")
 g.wake()
@@ -445,6 +511,39 @@ assert g.standby
 g.crew_event(dict(event="answer", id="e2", agent="a1", question="?", text="Half done."))
 idle(0.2)
 assert not g.standby and g.ink.written.endswith("Half done.")
+# The permission override: a real press turns it on and answers the open question. The worker can only turn it off.
+def press(at=1, virtual=False):
+    app.laptop_screen.virtual, was = lambda: virtual, app.laptop_screen.virtual
+    event = app.Gdk.Event.new(app.Gdk.EventType.BUTTON_PRESS)
+    event.button.button, event.button.window = at, g.allow.get_window()
+    g.allow.emit("button-press-event", event)
+    app.laptop_screen.virtual = was
+
+
+begin()
+g.allow.clicked()
+press(virtual=True)
+press(at=3)
+worker(override=True)
+assert not g.override and not sent("override")
+worker(confirm=dict(confirm_id=9, summary="Buy it?"))
+press()
+assert g.override and not g.confirmation and g.allow.get_style_context().has_class("override")
+assert [(m["op"], m.get("on"), m.get("approved")) for m in sent("override", "confirm")] == [("override", True, None), ("confirm", None, True)]
+n = len(asked)
+g.crew_event(dict(event="request", id="e9", agent="a1", request=dict(id="r9", type="approval", text="run npm")))
+g.snapshot["agents"][0]["requests"] = [dict(id="r9")]
+idle(0.6)
+assert any(a.get("yes") is True and a.get("request") == "r9" for a in asked[n:]) and not g.confirmation, asked[n:]
+g.snapshot["agents"][0]["requests"] = []
+g.send(op="ask")
+assert sent("ask")[0]["override"] is True
+worker(override=False)
+assert not g.override and [m["on"] for m in sent("override")] == [False]
+press()
+press()
+assert not g.override
+
 begin()
 idle(0.4)
 worker(confirm=dict(confirm_id=9, summary="Buy it?"))
@@ -479,6 +578,199 @@ g.toggle()
 hear(text="So anyway, she said")
 assert not g.listening and g.acting and not sent("steer", "ask", "cancel")
 
+# A whole request said on standby: kept here, and sent only as a reference when a later one points back to it.
+begin()
+g.overheard.clear()
+g.rest()
+hear(text="Make a page about otters.")
+hear(text="I want it to have a red title.")
+hear(text="And a photo.")
+assert g.standby and not sent("steer", "ask", "heard")
+hear(text="Freefall, open Firefox")
+assert ["overheard" in m for m in sent("steer")] == [False]
+g.rest()
+hear(text="Freefall")
+hear(text="Can you implement what I just said?")
+kept = sent("steer")[0]
+assert kept["question"] == "Can you implement what I just said?"
+assert [line.split(") ")[1] for line in kept["overheard"].splitlines()] == ["Make a page about otters.", "I want it to have a red title.", "And a photo."]
+g.cancel()
+microphone()
+g.accepted = True
+g.rest()
+hear(text="Freefall, do what I just said")
+assert "otters" in sent("ask")[0]["overheard"]  # Also as a new request.
+begin()
+g.rest()
+g.mute()
+size = len(g.overheard)
+hear(text="Nobody should keep this")
+assert len(g.overheard) == size
+g.clear()
+assert not g.overheard
+
+begin()
+g.rest()
+g.toggle()
+# On standby by itself, a request without the name is judged as a whole after a pause, and only a clear one counts.
+app.PAUSE, app.IDLE = 0.15, 30
+
+
+def doze():
+    begin()
+    g.response(g.worker, dict(standby="auto"))
+    assert g.standby and g.dozed
+    g.overheard.clear()
+    sent()
+
+
+def spoken(text):
+    hear(speaking=True)
+    hear(text=text)
+    hear(speaking=False)
+
+
+def judged(word):
+    asked = sent("called")
+    assert len(asked) == 1 and asked[0]["guess"], asked
+    worker(called=word, n=asked[0]["n"])
+    return asked[0]
+
+
+doze()
+spoken("Make a page about otters.")
+idle(0.05)
+spoken("With a red title.")  # After a short pause.
+assert not sent("called")
+idle(0.25)
+asked_for = judged("do")
+assert asked_for["text"] == "Make a page about otters. With a red title." and "Write a long report" in asked_for["about"]
+assert not g.standby and [m["question"] for m in sent("steer")] == ["Make a page about otters. With a red title."] and not g.overheard
+# The speaker goes on while it is judged: all of it counts, the first verdict does not.
+doze()
+spoken("Make a page about otters.")
+idle(0.25)
+first = sent("called")[0]
+hear(speaking=True)
+worker(called="do", n=first["n"])
+assert g.standby
+hear(text="And a photo.")
+hear(speaking=False)
+idle(0.25)
+assert judged("do")["text"] == "Make a page about otters. And a photo."
+assert not g.standby and [m["question"] for m in sent("steer")] == ["Make a page about otters. And a photo."]
+# A sound without words does not cost a second question.
+doze()
+spoken("Close this window.")
+idle(0.25)
+first = sent("called")[0]
+hear(speaking=True)
+worker(called="do", n=first["n"])
+assert g.standby
+hear(speaking=False)
+idle(0.25)
+assert not g.standby and not sent("called")
+# Unsure or failed: nothing happens, nobody is asked, and it can still be referred to.
+for word in (None, "error"):
+    doze()
+    spoken("Can you send me that?")
+    idle(0.25)
+    judged(word)
+    assert g.standby and not g.ink.written and not sent("ask", "steer") and [t for _, t in g.overheard] == ["Can you send me that?"]
+# "Stop listening" makes it the kind that only the name ends. So does saying it while awake.
+doze()
+spoken("Leave me alone.")
+idle(0.25)
+judged("stop")
+assert g.standby and not g.dozed
+spoken("Open Firefox.")
+idle(0.25)
+assert not sent("called") and g.standby and [t for _, t in g.overheard][-1] == "Open Firefox."
+spoken("Freefall, open Firefox.")
+assert not g.standby and [(m["op"], m["question"]) for m in sent("called", "steer")] == [("steer", "open Firefox.")]
+# The name anywhere in it is a call.
+doze()
+spoken("Make a page about Freefall.")
+assert not g.standby and sent("steer")[0]["question"] == "Make a page about Freefall."
+# A lecture is no request.
+doze()
+spoken("word " * (app.LONGEST + 1))
+idle(0.25)
+assert not sent("called") and g.standby
+# Talk that was not meant for it: standby at once. What was said is kept, and the end of that turn is no news.
+begin()
+done(answer="Done.")
+hear(text="Mom, are you coming?")
+sent()
+g.response(g.worker, dict(standby="auto"))
+done(answer=app.NOT_ME)
+assert g.standby and g.dozed and [t for _, t in g.overheard][-1] == "Mom, are you coming?" and not g.pending
+assert g.history[-1] == ("assistant", "Done.") and "Mom" not in str(g.history)
+assert "Mom" not in g.transcript.told()
+# That holds for all that was said in that turn, not only the end of it.
+begin()
+g.overheard.clear()
+g.acting = False
+g.ask("The title in the PDF is too small", voice=True)
+hear(text="And the chart on page three is wrong")
+g.response(g.worker, dict(standby="auto"))
+done(answer=app.NOT_ME)
+assert [t for _, t in g.overheard] == ["The title in the PDF is too small", "And the chart on page three is wrong"]
+assert "chart" not in g.transcript.told() and "chart" not in app.Transcript().told()
+# What is said to it counts when it is heard: stopped, in passing during a task, or with another model. The model gets all of it.
+g.wake()
+g.transcript.clear()
+g.ask("The title in the PDF is too small", voice=True)
+hear(text="I like the colours.")
+g.cancel_turn()
+g.ask("Open the PDF", voice=True)
+done(answer="Done.")
+g.ask("Tell the agent my feedback", voice=True)
+talk = sent("ask")[-1]["talk"]
+assert [line.split("] ")[1] for line in talk.splitlines()] == [
+    "user: The title in the PDF is too small", "user: I like the colours.", "user: Open the PDF", "you: Done."], talk
+g.change_mode(), g.change_mode(), g.change_mode()
+assert "colours" in g.transcript.told() and "colours" in app.Transcript().told()
+g.brain, brain = "local", g.brain
+assert g.talk() == ""
+g.brain = brain
+g.clear()
+assert not g.transcript.told() and not app.Transcript().told()
+g.accepted = True
+microphone()
+# The end of real work still is.
+doze()
+done(answer="Done.")
+assert not g.standby
+# A beginning that waited for its rest is not lost.
+begin()
+hear(text="Make a page about the")
+assert g.held
+g.response(g.worker, dict(standby="auto"))
+spoken("Otters.")
+idle(0.25)
+assert judged("do")["text"] == "Make a page about the Otters."
+begin()
+g.rest()
+g.toggle()
+# Hidden at the side: by button or voice, but never while something is asked.
+g.cancel()
+for words, away in (("Hide the bar.", True), ("Show the bar", False), ("minimize the bar", True)):
+    g.ask(words, voice=True)
+    assert g.tucked is away and g.tab.get_visible() is away and g.panel.get_visible() is not away, words
+g.pending = True
+g.snapshot["usage"] = dict(codex=dict(windows=[dict(name="5h", used=38), dict(name="week", used=81)]))
+g.brain = "codex"
+g.update_left()
+g.refresh()
+assert g.tab.kind == "busy" and g.tab.share.get_text() == "19%" and "Weekly: 19% left" in g.stats()
+worker(confirm=dict(confirm_id=77, summary="Buy it?"))
+assert g.panel.get_visible() and not g.tab.get_visible()
+worker(dismiss=True)
+assert g.tab.get_visible() and app.TUCKED.exists()
+for text in ("hide the bar chart", "show the bars near me", "open the bar tab"):
+    assert not app.HIDE_BAR.fullmatch(text), text
+g.tuck(False)
 # Stop ends the conversation first, then what is left in the background.
 g.snapshot = dict(agents=[dict(id="a1", state="working"), dict(id="a2", state="done")], jobs=[dict(id="job-1", state="working")])
 g.abort.clicked()
@@ -516,4 +808,75 @@ assert d.name_note.get_text() == "Applies when the current task is done."
 g.pending = False
 idle(0.1)
 assert quits == [1] and g.restart == ""
+
+# The notepad box: shown on request, then it follows every edit.
+def pad(name="Draft", text="Hello Bob.", show=False, at=None):
+    g.response(g.worker, dict(pad=dict(name=name, text=text, show=show, at=at)))
+    idle(0.2)
+
+
+def shown():
+    buf = box.view.get_buffer()
+    return buf.get_text(*buf.get_bounds(), False)
+
+
+def marked():
+    buf = box.view.get_buffer()
+    it, found = buf.get_start_iter(), ""
+    while not it.is_end():
+        found += it.get_char() if it.has_tag(box.changed) else ""
+        it.forward_char()
+    return found
+
+
+def inside():
+    left, top = (app.Layer.get_margin(box.win, e) for e in (app.Layer.Edge.LEFT, app.Layer.Edge.TOP))
+    width, height = box.win.get_size()
+    return 0 <= left <= box.screen.width - width and 0 <= top <= box.screen.height - height
+
+
+box = g.pad
+g.worker = running()
+pad()  # Not shown, so an edit does nothing.
+assert not box.win.get_visible() and not box.name
+pad(show=True)
+assert box.win.get_visible() and box.name == "Draft" and shown() == "Hello Bob." and not marked() and inside()
+assert app.Layer.get_margin(box.win, app.Layer.Edge.TOP) == 90 and box.win.get_size()[0] == 460, box.win.get_size()
+pad(text="Hello dear Bob.")
+assert shown() == "Hello dear Bob." and marked() == "dear ", marked()
+pad(show=True, text="Hello dear Bob.")  # Asked again: the mark stays.
+assert marked() == "dear "
+pad("Other", "Not this one.")
+assert shown() == "Hello dear Bob."
+sent()
+for op in ("ask", "steer", "heard", "aside"):
+    g.send(op=op)
+assert [m["pad"] for m in sent()] == ["Draft"] * 4
+short = box.win.get_size()[1]
+pad(text="\n".join(f"Line {i}" for i in range(200)))
+tall = box.win.get_size()[1]
+assert short < tall <= box.screen.height * 0.6 and inside(), (short, tall)
+bar = box.scroll.get_vadjustment()
+pad(text=shown() + "\nThe end.")
+assert marked() == "\nThe end." and bar.get_value() > bar.get_upper() - bar.get_page_size() - 30, bar.get_value()
+pad(text="Hello Bob.")
+assert box.win.get_size()[1] == short, (box.win.get_size(), short)
+pad(show=True, at=[99, 99])
+assert inside() and app.Layer.get_margin(box.win, app.Layer.Edge.LEFT) == box.screen.width - 460
+pad(text="Longer.\n" * 20)
+assert inside()  # Grown at the bottom edge.
+pad("Other", "Second note.", show=True)
+assert box.name == "Other" and not marked() and inside()
+pad("Draft", None)
+assert box.win.get_visible()
+pad("Other", None)
+assert not box.win.get_visible() and not box.name
+pad(show=True)
+g.response(g.worker, dict(pad=None))
+assert not box.win.get_visible() and not box.name
+pad(show=True)
+box.button.clicked()
+assert not box.win.get_visible() and not box.name
+g.send(op="ask")
+assert sent()[0]["pad"] == ""
 print("ok")

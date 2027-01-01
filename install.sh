@@ -150,7 +150,7 @@ model() {
     ln -f "$file" "$1" 2> /dev/null || cp "$file" "$1"
 }
 
-say "Downloading what is not there yet (about 1.2 GB the first time)"
+say "Downloading what is not there yet (about 1.3 GB the first time)"
 if [ ! -d "$root/squashfs-root/python/lib/python3.12/site-packages/freefall-0.3.2.dist-info" ]; then
     image=$(fetch https://github.com/walidboulanouar/freefall/releases/download/v0.3.2/Freefall-linux-x86_64.AppImage \
         8b16a9a75384a7f87decb6bd7c90843ff0e05536f266dc9d13b446c7451266f9)
@@ -181,6 +181,17 @@ if ! compgen -G "$hub/snapshots/*/parakeet-unified-en-0.6b-Q8_0.gguf" > /dev/nul
         https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/$revision/parakeet-unified-en-0.6b-Q8_0.gguf \
         4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795
 fi
+
+# Keeps your voice and removes the others, once you recorded yours.
+model "$root/voxlock/enroll.onnx" \
+    https://huggingface.co/arbazsiddiqui/voxlock/resolve/2413b292bc2c337bfc19a9802aaf3e011e68e9c4/onnx/v2/enroll.onnx \
+    81f305c9b7a32f13d1401f53bb4c6301826a607c9e807e60912f36ef1b9fae29
+model "$root/voxlock/chunk_int8.onnx" \
+    https://huggingface.co/arbazsiddiqui/voxlock/resolve/2413b292bc2c337bfc19a9802aaf3e011e68e9c4/onnx/v2/chunk_int8.onnx \
+    c50ffdc8d723fd4f91cb08889f3d0143491f95967b705f35c444a0b4afe88172
+model "$root/voxlock/voiceprint.onnx" \
+    https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_resnet34_LM.onnx \
+    ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b
 
 # ---- speech environment, on the Python 3.12 that comes with Freefall ----
 say "Setting up the speech environment"
@@ -218,6 +229,7 @@ for dir in gui lab phone integrations; do
     fi
     mv "$work/new/$dir" "$root/$dir"
 done
+install -m 644 "$repo"/voxlock/* "$root/voxlock/"
 
 # ---- settings: only created, never changed ----
 config=$HOME/.config/freefall/config.toml
