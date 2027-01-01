@@ -22,6 +22,8 @@ Hyprland only.
 Say "draft a message to my landlord", "take notes" or "add that to my notes", and change it over as many requests as you
 like ("make the second sentence shorter").
 
+![The bar and the floating notepad with a message to a landlord, the changed day marked](media/notepad.png)
+
 - You do not see the notepad, and Freefall knows that: it reads the new part to you. "Show me the notepad" opens a floating
   box that follows every edit and marks what changed. "Move it to the left", "hide it", or its X.
 - "Paste it here" or "put it into the chat" pastes the whole note through the clipboard, which holds it afterwards. It asks
@@ -86,6 +88,8 @@ The arrow next to the X, or "hide the bar", leaves only a small tab at the side 
 arc: works, a dot: listens, two bars: standby, a ring: off, an exclamation mark: error), what is left of the usage, and how
 many agents work. Rest the pointer on it for session and tokens.
 
+![The tab while it works, listens, is on standby, is off, and after an error](media/tab.png)
+
 Drag it along the edge or to the other side. Click it or say "show the bar" to get the bar back. A question brings the bar
 back until it is answered.
 
@@ -124,6 +128,9 @@ runs.** If a question is open, pressing it answers yes.
 - **Notepad**, in the menu, shows all notes and follows every edit. Not while the computer is locked.
 - Tap **Screen on** or **Screen off** under the title to switch the computer's built-in screen.
 - The microphone button goes on standby first. A tap on standby mutes, the next one listens again.
+
+<img src="media/phone-companion.png" alt="The buttons of companion mode: light, desktop, sound, music, microphone" width="270">
+<img src="media/phone-notepad.png" alt="The notepad on the phone with a shopping list" width="270">
 
 ## Smaller changes
 
