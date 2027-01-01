@@ -71,6 +71,12 @@ A Claude or Codex agent works in the background while you do something else.
 
 The [guide](docs/guide.md) describes all of it.
 
+## In the next update
+
+Finished, but not in this repository yet: a notepad for drafts, going on with a failed or stopped task, a conversation memory
+that outlasts a restart, listening only to your voice, hiding the bar, music on an Echo, and a phone control pad.
+[What is coming](docs/upcoming.md) describes them.
+
 ## Install
 
 You need Hyprland or Sway on x86_64, a microphone, and the [Codex CLI](https://github.com/openai/codex) or
@@ -86,7 +92,7 @@ systems, settings, privacy and safety.
 
 ## More
 
-[Architecture](docs/architecture.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
+[Guide](docs/guide.md) · [Next update](docs/upcoming.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
 [Third-party parts and licences](THIRD_PARTY.md)
 
 Built on [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) 0.3.2, with the input helper from

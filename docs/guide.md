@@ -4,7 +4,8 @@ Freefall is a bar that floats over your Hyprland or Sway desktop. Start it from 
 `~/.local/bin/freefall-gui`. It runs as the user unit `freefall-guide.service`. Closing the bar ends its worker.
 
 In this guide, ROOT means `~/.local/opt/freefall`, where `install.sh` puts everything. For installing, first start,
-privacy and safety see [install.md](install.md).
+privacy and safety see [install.md](install.md). Newer features whose code is not in this repository yet are in
+[upcoming.md](upcoming.md).
 
 ## Controls
 
@@ -31,17 +32,21 @@ privacy and safety see [install.md](install.md).
 - The speaker toggles spoken answers. Speech starts with a sentence, a short clause or the first five words, while the
   answer appears. Successful desktop actions stay silent. Freefall only speaks text that is also on screen: answers and
   questions to you.
-- Click the model name to cycle through **Codex Terra**, **Claude Haiku** and **Qwen NPU**, as far as they are installed.
-  The choice is kept in `~/.config/freefall/guide-model`. Switching stops voice, discards the conversation and unloads
-  the previous worker.
+- Click the model name for a menu. **Model** is the one you talk to: **Codex Terra**, **Claude Haiku** or **Qwen NPU**, as
+  far as they are installed. A request that is running ends first, and the new model starts with a fresh conversation. Kept
+  in `~/.config/freefall/guide-model`.
+- **Model for tasks**, in the same menu, is the one for new background agents. **Automatic** goes by what is left of each
+  subscription. A model you name in the request always wins. Kept in `~/.config/freefall/agent-model`.
+- The ring around the orange drop shows what is left of the subscription of the chosen model: the top half for the five
+  hours, the bottom half for the week. Yellow from 25%, red from 10%. Point at it for the numbers. A local model has no ring.
 - **Fast mode** gives Codex's fast tier: replies start about 0.8 s sooner, and your Codex plan is used about 2.5 times as
   fast. It is off by default. Ask for it in your own words ("can you go quicker?", "save my usage again"), or ask what
   it is.
 - While Freefall does something, a slim line in the bar shows what: the command, the text it writes, the words it marks.
   Passwords are masked.
 - The small arrow opens details: tokens per second, session duration, tokens used, how much of the subscription of the
-  chosen model is left, the speech speed and the name. The token speed includes hidden reasoning. A few helper calls are
-  not counted.
+  chosen model is left, the speech speed (0.75× to 2×), the name and, for Terra, the effort level. The token speed includes
+  hidden reasoning. A few helper calls are not counted.
 - To give it another name, type it under **Name** and press Enter. The bar starts anew. The name is the word that wakes
   it, and only the new one works then. Everyday words cause false alarms, and unusual names are often misheard. It is
   kept in `~/.config/freefall/guide-name`. Empty the field to get Freefall back.
@@ -101,8 +106,9 @@ does what you wanted next, like opening the result. You need your own access to 
 - "Prompt this agent to ...", "open Codex" and "look at my running agent" are about what is on the screen, not these.
 - The gear button shows how many agents work and opens a panel: model, effort, threads, plan, activity, usage left, with
   fields to steer, answer or stop each one.
-- Without a named model it picks Opus or Astra by what is left of each subscription and how fast each is used up, and Sol
-  for small jobs or when both run low. Usage is read from the two command line tools and costs no model turn.
+- Without a named model, and with **Model for tasks** on **Automatic**, it picks Opus or Astra by what is left of each
+  subscription and how fast each is used up, and Sol for small jobs or when both run low. Usage is read from the two command
+  line tools and costs no model turn.
 - Each agent gets its own folder in `~/Freefall`, or the project folder you name.
 
 ## Background terminal
@@ -232,6 +238,12 @@ Tailscale only.
 - Talk or type. Answers are written and spoken on the phone. Ask for a file, a picture or the screen and it opens there;
   drawings, marks and placed pictures appear there and not on the computer. The camera button takes a picture of the
   computer's screen.
+- Add up to 4 pictures to a message, or share them to Freefall from another app. They wait in the text field until you send.
+- **Tasks** lists the background agents and commands. Open one to read its messages and result, and write to an agent, also
+  with pictures.
+- The line under the title also says whether the computer's built-in screen is on or off, when that is known.
+- The ring around the status dot shows the usage left, as in the bar. Tap it for the numbers.
+- The menu has the model, the model for tasks, a new conversation, the phone's own speech speed, and locking the computer.
 - The screen button shows the screen live, up to 10 pictures a second, while you talk or type. Tap it for the full screen,
   pinch to zoom. It is off until you switch it on, and pauses while the app is not in front. A busy screen needs up to
   2 MB a second.

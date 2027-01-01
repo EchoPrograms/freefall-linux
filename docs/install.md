@@ -60,7 +60,8 @@ Freefall fits itself to your system. Tell it, and it keeps it.
 | Open the arrow in the bar, type a name | The name that wakes it. | `guide-name` |
 | "Change your voice", or right-click the speaker | Heart, Bella, Emma, Michael, Puck, George. | `guide-voice` |
 | The speech speed slider under the arrow | Faster or slower speech. | `guide-speech-speed` |
-| Click the model name | Switch between the models you have installed. | `guide-model` |
+| Click the model name, **Model** | Switch between the models you have installed. | `guide-model` |
+| Click the model name, **Model for tasks** | The model for new background agents. | `agent-model` |
 | "Can you go quicker?" | Codex fast mode (uses your plan faster). | `guide-fast` |
 
 You can read and edit these files. `config.toml` there holds the Codex model and the path of `codex`.
