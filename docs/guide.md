@@ -367,6 +367,27 @@ Tailscale only.
 - The service is `freefall-phone.service`, port 47615 on the Tailscale address, only for your own paired device.
   [phone/PROTOCOL.md](../phone/PROTOCOL.md) says what goes over the wire.
 
+### In a browser
+
+The web app does what the Android app does, in a browser on a phone or a computer, and adds **Computer mode**: you see the
+computer's screen and use it with your own mouse, fingers and keyboard.
+
+- Start it in the bar (click the model name, then **Web app**), in the Android app's menu, or with
+  `/usr/bin/python3 ~/.local/opt/freefall/gui/phone.py web start`. `web stop`, `web 47700` (another port) and `web` (its state)
+  work the same way. It is off until then, and needs the phone service and Tailscale.
+- Open the address shown there, press **Connect**, and enter the code that the unlocked computer shows. Each browser pairs once.
+- The browser warns about the certificate the first time, as it is the computer's own. With HTTPS certificates switched on in
+  Tailscale's admin console (DNS page), Freefall uses a trusted one after the next start and the warning goes. That
+  publishes the computer's name in public certificate logs.
+- Computer mode is in the menu. Click the picture and your keys go to the computer; **Full screen** also passes on shortcuts
+  like Super and Alt+Tab, in Chrome. On a phone: tap to click, hold for a right click, hold and move to drag, one finger
+  scrolls, two fingers zoom, and the keyboard button has Ctrl, Alt, Super and arrows.
+- Key positions count as on a US keyboard.
+- Unlock asks for the computer's password and types it into its real lock screen. It locks again when that browser is gone
+  for a minute.
+- The phone app and browsers can stay open together. Whichever you look at or talk to has the assistant; the others wait.
+- `phone.py forget` also forgets all browsers.
+
 <img src="media/phone-companion.png" alt="The buttons of companion mode: light, desktop, sound, music, microphone" width="270">
 <img src="media/phone-notepad.png" alt="The notepad on the phone with a shopping list" width="270">
 

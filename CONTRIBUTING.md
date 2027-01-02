@@ -15,6 +15,7 @@ Run the tests that fit your change before you send it.
 - Small changes that keep the structure that is there. A file starts with a docstring that says what it is for.
 - Comments say why, not what. Lines up to about 120 characters.
 - A new branch of logic gets a small check in the matching `test_*.py`.
+- A new feature of the Android app also goes into the web app (`phone/web`).
 - Anything that acts on the desktop goes through the safety gate.
 
 ## Adding a desktop

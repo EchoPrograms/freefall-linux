@@ -68,6 +68,7 @@ A Claude or Codex agent works in the background while you do something else.
 - Goes on with a task that failed or was stopped when you say "continue", and remembers the last half hour of talk.
 - Can [listen only to you](docs/guide.md#only-listen-to-me): other voices are removed on your computer.
 - Works from an Android phone, which becomes its microphone, speaker and screen, or a control pad for the desktop.
+- Works in a browser too, and shows and controls the computer's screen from there.
 - Hides in a small tab at the side of the screen.
 - Has six voices, a speech speed setting and a name you can change.
 - Switches between Codex and Claude, or a local model on an AMD NPU.

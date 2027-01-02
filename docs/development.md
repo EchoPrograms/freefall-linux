@@ -36,6 +36,13 @@ The app, without a phone:
 
     ../phone/android/sdk.sh && ../phone/android/test.sh
 
+The web app, in a headless Chromium against pretend programs (needs Node 22), and computer mode on the lab's real desktop
+and lock screen:
+
+    node ../lab/test_web.mjs
+    ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_webapp.py
+    LAB_PAM="auth required pam_exec.so quiet expose_authtok $HOME/out/check" ../lab/enter.sh python3 ~/.local/opt/freefall/lab/control_probe.py
+
 ## With a model (uses your subscription quota)
 
 The task suite in `lab/` runs 89 tasks, from single actions to goals, steering, permission, agents, drawing, marking and
