@@ -114,10 +114,15 @@ def question(kind, text, options):
             + ("\nOptions: " + " · ".join(options) if options else ""))
 
 
+def hook_line(h):
+    s = f'- hook "{flat(h.get("name"), 60)}": when {flat(h.get("when"), 100)}, then: {flat(h.get("do"), 120)}'
+    return s + " (repeats)" * bool(h.get("repeat")) + (f" (until {when(h['until'])})" if h.get("until") else "")
+
+
 def summary(snapshot):
-    """What the model is told about the agents. "" when there are none."""
-    agents, jobs = snapshot.get("agents") or [], snapshot.get("jobs") or []
-    if not agents and not jobs:
+    """What the model is told about the agents and hooks. "" when there are none."""
+    agents, jobs, hooks = (snapshot.get(k) or [] for k in ("agents", "jobs", "hooks"))
+    if not agents and not jobs and not hooks:
         return ""
     lines = [(a, agent_line(a)) for a in agents]
     lines += [
@@ -125,9 +130,10 @@ def summary(snapshot):
         for j in jobs
     ]
     usage = usage_text(snapshot.get("usage"))
+    end = [hook_line(h) for h in hooks] + ([usage] if usage else [])  # Never dropped for finished agents.
 
     def build():
-        return "\n".join([line for _, line in lines] + ([usage] if usage else []))
+        return "\n".join([line for _, line in lines] + end)
 
     finished = sorted((i for i in lines if i[0].get("state") not in OPEN), key=lambda i: i[0].get("started") or 0)
     for item in finished:
@@ -135,9 +141,10 @@ def summary(snapshot):
             break
         lines.remove(item)
     text = build()
-    if len(text) > 2500:  # Only open ones are left: cut them, never the usage.
-        keep = 2500 - len(usage) - 2
-        text = "\n".join([text[:keep] + "…", usage])
+    if len(text) > 2500:  # Only open ones are left: cut them, never the hooks or the usage.
+        end = "\n".join(end)
+        keep = max(0, 2500 - len(end) - 2)
+        text = "\n".join([text[:keep] + "…", end])[:2500]
     return text
 
 
@@ -283,6 +290,17 @@ MARKS = {
 }
 
 
+def dismiss_button(tooltip, action):
+    b = css(Gtk.Button(), "dismiss")
+    b.set_can_focus(False)
+    b.set_valign(Gtk.Align.CENTER)
+    b.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
+    b.set_tooltip_text(tooltip)
+    b.get_accessible().set_name("Dismiss")
+    b.connect("clicked", action)
+    return b
+
+
 class Row(Gtk.Box):
     def __init__(self, panel, key, job):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -307,13 +325,7 @@ class Row(Gtk.Box):
         head.add(line)
         header = Gtk.Box(spacing=8)
         header.pack_start(head, True, True, 0)
-        self.dismiss = css(Gtk.Button(), "dismiss")
-        self.dismiss.set_can_focus(False)
-        self.dismiss.set_valign(Gtk.Align.CENTER)
-        self.dismiss.add(Gtk.Image.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU))
-        self.dismiss.set_tooltip_text("Dismiss command" if job else "Dismiss agent")
-        self.dismiss.get_accessible().set_name("Dismiss")
-        self.dismiss.connect("clicked", self.forget)
+        self.dismiss = dismiss_button("Dismiss command" if job else "Dismiss agent", self.forget)
         header.pack_end(self.dismiss, False, False, 0)
         self.add(header)
         self.asks = vbox(4, "asks")
@@ -464,8 +476,11 @@ class Panel(Gtk.Box):
         scroll = self.scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_max_content_height(420)
-        self.list = vbox(0)
-        scroll.add(self.list)
+        self.list, self.hooks = vbox(0), vbox(0)
+        self.body = vbox(0)
+        self.body.add(self.list)
+        self.body.add(self.hooks)
+        scroll.add(self.body)
         self.add(scroll)
         self.usage = vbox(3, "usage")
         self.add(self.usage)
@@ -485,8 +500,8 @@ class Panel(Gtk.Box):
 
     def measure(self):
         self.fitting = False
-        width = max(self.list.get_allocated_width(), 480)
-        self.scroll.set_min_content_height(min(420, self.list.get_preferred_height_for_width(width)[1]))
+        width = max(self.body.get_allocated_width(), 480)
+        self.scroll.set_min_content_height(min(420, self.body.get_preferred_height_for_width(width)[1]))
         height = self.get_preferred_height()[0]
         if height != self.height:  # A layer surface only shrinks when asked.
             self.height = height
@@ -528,7 +543,32 @@ class Panel(Gtk.Box):
         box.add(plain("Send", submit, "primary"))
         return box
 
+    def hook_row(self, key):
+        id, name, trigger = key
+        row = css(Gtk.Box(spacing=8), "row")
+        lines = vbox(0)
+        for cls, text in (("agent", name), ("meta", f"When {trigger}")):
+            label = text_label(cls)
+            label.set_text(flat(text))
+            lines.add(label)
+        row.pack_start(lines, True, True, 0)
+
+        def failed(reply):
+            if not reply.get("ok"):
+                button.set_sensitive(True)
+                put(self.title, reply.get("error") or "Could not dismiss this hook.")
+
+        def stop(*_):
+            button.set_sensitive(False)
+            self.request(dict(op="unhook", hook=id), failed)
+
+        button = dismiss_button("Stop watching", stop)
+        row.pack_end(button, False, False, 0)
+        return row
+
     def update(self, snapshot):
+        hooks = snapshot.get("hooks") or []
+        sync(self.hooks, [(h.get("id"), h.get("name"), h.get("when")) for h in hooks], self.hook_row)
         agents, jobs = snapshot.get("agents") or [], snapshot.get("jobs") or []
         items = tasks(snapshot)
         for key in [k for k in self.rows if k not in items]:
@@ -549,6 +589,8 @@ class Panel(Gtk.Box):
             parts.append(f"{waiting} waiting for you")
         if running := sum(j.get("state") == "working" for j in jobs):
             parts.append(f"{running} command{'s' * (running > 1)} running")
+        if hooks:
+            parts.append(f"{len(hooks)} hook{'s' * (len(hooks) > 1)}")
         put(self.title, " · ".join(parts) or ("Recent activity" if items else "No agents"))
         self.show_usage(providers(snapshot.get("usage")))
         self.fit()

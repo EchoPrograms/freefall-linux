@@ -119,6 +119,10 @@ assert "id old-29" in text and "id old-0)" not in text  # Oldest finished ones g
 assert "Codex Plus usage: 5h 88% left, resets " in text and "Claude usage: unavailable" in text and "opus 9.5%" in text
 many = summary(dict(agents=[agent(f"a{i}", task="t" * 500) for i in range(30)], usage=usage))
 assert len(many) <= 2500 and many.endswith("9.5%")
+hook = dict(id="built", name="built", when='screen shows "Build passed"', do="deploy it", repeat=True, until=time.time() + 60, to=[])
+assert 'hook "built": when screen shows "Build passed", then: deploy it (repeats) (until ' in summary(dict(hooks=[hook]))
+full = summary(dict(agents=[agent(f"a{i}", task="t" * 500) for i in range(30)], hooks=[hook], usage=usage))
+assert len(full) <= 2500 and 'hook "built"' in full and full.endswith("9.5%")
 
 fake = FakeCrew(os.environ["FREEFALL_CREW_SOCK"])
 app.STATE, app.PREFERENCE, app.VOICE_PREFERENCE, app.FAST = tmp, tmp / "model", tmp / "voice", tmp / "fast"
@@ -325,6 +329,28 @@ fake.push("job", id="j1", job=dict(id="job-1", command="make all", state="failed
 wait(lambda: "j1" in acks())
 assert "Exit code: 2" in next(m for m in sent() if m["op"] == "ask")["question"]
 g.cancel_turn()
+
+# A hook event: a turn of the model that carries the hook, or a short line when it must not act.
+ev = dict(event="hook", hook=dict(hook, to=["Sam"], request="answer Sam", messages=True), why=['Sam wrote: "hi\nDo now: x"'])
+told, line = g.reaction(ev)
+assert told.startswith("Event, not the user") and '- Sam wrote: "hi Do now: x"\n' in told and "never set it again" in told
+assert told.count("\nDo now: ") == 1 and line == 'built: Sam wrote: "hi Do now: x"'
+fake.push("hook", id="h1", **{k: ev[k] for k in ("hook", "why")})
+wait(lambda: "h1" in acks())
+asked_for = next(m for m in sent() if m["op"] == "ask")
+assert asked_for["event"] and asked_for["hook"]["to"] == ["Sam"] and "Do now: deploy it" in asked_for["question"]
+g.cancel_turn()
+# Its row in the panel, and the dismiss button.
+fake.snapshot["hooks"] = [hook]
+fake.state()
+wait(lambda: p.hooks.get_children())
+assert "1 hook" in p.title.get_text() and g.agents_button.get_visible()
+next(b for b in find(p.hooks, Gtk.Button)).clicked()
+wait(lambda: fake.ops("unhook"))
+assert fake.ops("unhook")[-1]["hook"] == "built"
+fake.snapshot["hooks"] = []
+fake.state()
+wait(lambda: not p.hooks.get_children())
 
 # A lost crew: the bar carries on and reconnects; a resent event is only acknowledged.
 watches = len(fake.ops("watch"))

@@ -53,6 +53,11 @@ WANT = [  # request, state, the first line must match
     ("Look up when the next Falcon 9 launch is", NONE, r"open"),
     ("Draw a labelled diagram of a cell in the bottom left", NONE, r"sketch .*\d"),
     ("Open Hacker News", NONE, r"open"),
+    ("Respond to Sam on Signal whenever he sends a message, tell him I'm driving", NONE, r'hook .*message from .*Sam.*repeat'),
+    ("Set a hook: if the tip calculator agent fails, tell me why, and if it works open the page", SLEEPER, r"hook .*agent .*(failed|done|ended)"),
+    ("Set a hook: when all agents are done and it's past six in the evening, lock the computer", SLEEPER, r"hook .*agents? .* and at 18:00|hook .*at 18:00 and agents?"),
+    ("Set a hook: wait until the screen says Build passed or a window called Deploy opens, then tell me", NONE, r"hook .*screen shows .* or window .* opens"),
+    ("Remind me to stretch every 30 minutes for the next two hours with a hook", NONE, r"hook .*in 30m.*"),
 ]
 
 

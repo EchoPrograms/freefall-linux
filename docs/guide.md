@@ -192,6 +192,42 @@ read-only commands run at once. Others are first judged by Claude Haiku (Codex i
 administrator rights, uploading, reading secrets and similar ask for your yes or no first. A long command goes on by
 itself and is reported when it ends.
 
+## Waiting for something
+
+Freefall can wait for something to happen and then do what you said, while you go on with other things. Just say it:
+
+- "Respond to Sam when he messages."
+- "When Builder and Tester are done, open the result."
+- "If an agent fails, tell me why."
+- "Wait until the screen shows Build passed, then deploy it."
+- "In ten minutes, remind me to stretch." "Every time a PDF arrives in Downloads, move it to Documents."
+
+| It can wait for | Meaning |
+| --- | --- |
+| an agent | done, failed, or ended (done, failed or stopped); or all agents ended |
+| a background command | done, failed or ended |
+| a message | from a person, if you like in one app |
+| the screen | words appear, words go away, or anything changes, on all of it or a part |
+| a window | one with certain words in its title opens or closes |
+| a file | a file or a pattern like `~/Downloads/*.pdf` changes |
+| a time | in some minutes or hours, or at a clock time |
+
+These combine with "and" and "or" ("when Builder is done and it is after 18:00"). All parts of an "and" must have happened,
+in any order. One thing can set off several actions.
+
+It happens once, unless you say "whenever" or "every time". "For two hours" ends it after that. The agents panel lists
+what is being waited for, each with a button to stop it. You can also ask what Freefall is waiting for, or say "stop
+waiting for Sam".
+
+Limits:
+
+- It works while Freefall runs. Hooks are saved and go on with the next start.
+- Messages come from desktop notifications. An app that shows none, or whose chat is open in front, is not noticed. The
+  name is the one the app shows. There is no message trigger on Windows.
+- Only text that is visible on the screen is seen, and nothing while the computer is locked.
+- A message goes out by itself only to the person you named when you asked, once each time. Everything else asks as
+  usual. What a message or an agent says can never set a new hook.
+
 ## Messages and dictation
 
 "Tell Maya I'm late", "prompt this agent to ...", "send it": that is the order to send, so it goes out without another

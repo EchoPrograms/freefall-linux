@@ -13,6 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hooks
 import shell
 import usage
 import workers
@@ -76,6 +77,8 @@ class Crew:
         self.sent = 0
         self.pending = self.saving = None
         self.load()
+        self.hooks = hooks.Hooks(self.dir, self.hooked, self.changed, lambda name: self.find(name, jobs=True), self.working)
+        self.watching = None  # The task that watches for the hooks.
 
     # Persistence and events
 
@@ -103,7 +106,8 @@ class Crew:
         tmp.replace(self.file)
 
     def snapshot(self):
-        return dict(agents=list(self.agents.values()), jobs=self.jobs.public(), usage=self.meter.data, engine=self.engine)
+        return dict(agents=list(self.agents.values()), jobs=self.jobs.public(), usage=self.meter.data, engine=self.engine,
+                    hooks=self.hooks.public())
 
     def write(self, writer, data):
         if writer.is_closing():
@@ -133,6 +137,9 @@ class Crew:
         self.save()
         for w in self.watchers:
             self.write(w, event)
+
+    def hooked(self, hook, why):
+        self.important("hook", hook=hook, why=why)
 
     def drop_requests(self, agent, request=None):
         agent["requests"] = [r for r in agent["requests"] if request and r["id"] != request]
@@ -558,6 +565,16 @@ class Crew:
         await asyncio.wait_for(module.open_app(a), 30)
         return {}
 
+    async def op_hook(self, m):
+        hook = await self.hooks.add(m)
+        self.changed()
+        return dict(hook=hook)
+
+    async def op_unhook(self, m):
+        names = self.hooks.stop(str(m.get("hook") or ""))
+        self.changed()
+        return dict(names=names)
+
     async def op_usage(self, m):
         return dict(usage=await self.usage(0 if m.get("refresh") else 300))
 
@@ -663,6 +680,8 @@ class Crew:
 
     async def close(self):
         self.closing = True
+        if self.watching:
+            self.watching.cancel()
         for _, timer in self.questions.values():
             timer.cancel()
         self.save()
@@ -685,6 +704,7 @@ async def serve(crew, sock, done):
     os.chmod(sock, 0o600)
     try:
         await crew.resume()
+        crew.watching = crew.spawn(crew.hooks.run())
         await crew.upkeep(done)
     finally:
         server.close()

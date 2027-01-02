@@ -186,6 +186,8 @@ class HyprlandGate(WireGate):
             return replace(v, action="allow", reason="")  # It only reads.
         if cmd.verb == "agent":
             return replace(v, action="allow", reason="")  # Its own tools screen what it does.
+        if cmd.verb == "hook":
+            return replace(v, action="allow", reason="")  # Setting it does nothing: each step is judged when it happens.
         if cmd.verb == "alexa":
             if alexa.harmless(cmd.args["text"]):
                 return replace(v, action="allow", reason="")
@@ -259,6 +261,12 @@ class HyprlandGate(WireGate):
             self.vouched = True
         return v
 
+    def named(self, names):
+        """Whether the chat a message goes to is one of these people's, by the field or the window."""
+        desktop = getattr(self.s, "desktop", None)
+        places = [element_name(self.el), (self.message or ("", ""))[1], desktop.focus.get("title", "") if desktop else ""]
+        return any(re.search(rf"(?<!\w){re.escape(n.casefold())}(?!\w)", p.casefold()) for n in names if n for p in places)
+
     def told(self):
         """The user said that a message goes out. The report of an agent is not the user."""
         return not getattr(self.s, "event", False) and sends(self.request)
@@ -303,12 +311,18 @@ class HyprlandGate(WireGate):
         ws = getattr(self.s, "ws", None)
         if getattr(ws, "override", False) and not ws.quiet:  # Not for a sentence that still goes on.
             return True
-        if not verdict.force and await self.machine(cmd, self.el):
+        hook = getattr(self.s, "hook", None)
+        # A message that set off the hook is a stranger's text, which the reader of machine() would be shown.
+        if not verdict.force and not (hook and hook.get("messages")) and await self.machine(cmd, self.el):
+            return True
+        sender = self.el and (is_message_field(self.el) or SENDER.match(element_name(self.el))) and not (
+            self.el.get("dialog") and MORE.search(self.el["dialog"])
+        )
+        # The user named them when they set the hook: one message per event goes to them unasked.
+        if sender and hook and hook.get("to") and not self.sent and self.named(hook["to"]):
             return True
         # They said it already. The very same message a second time is a mistake, though.
-        if self.el and self.told() and (is_message_field(self.el) or SENDER.match(element_name(self.el))) and not (
-            self.el.get("dialog") and MORE.search(self.el["dialog"])
-        ):
+        if sender and self.told():
             message = self.message or (self.typed_line, "")
             if message != self.gone:
                 self.gone = message

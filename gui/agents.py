@@ -11,6 +11,7 @@ from freefall.server import dispatch
 
 import abilities
 import alexa
+import hooks
 import model_preferences
 import notepad
 
@@ -30,6 +31,8 @@ agent ask Name "question" (the user hears its reply directly)
 agent read Name           (its full report, next turn)
 agent stop Name
 agent open Name | agent open all   (shows the thread in the T3 Code app)
+hook "Name" when='TRIGGERS' do="what you do then" [repeat] [for=2h] [to="Sam"] [area=X,Y,W,H]   (waits for something, then gives you a new task, see the hooks below)
+hook stop "Name" | hook stop all
 run "shell command" [dir="~/folder"]   (a short command in the background, at most 1500 characters; you get its output next turn. If it goes on longer you are told when it ends)
 sketch "everything the picture should show" [X Y W H]   (an artist draws it in colour over the screen; the numbers are an area of the screenshot, leave them out for a large one in the middle. To add to something on the screen, give the area the addition itself should fill: the artist sees what is there)
 place "file or https address" X Y W [H]   (shows a picture on top of the screen, X Y is its top left corner and W its width in screenshot pixels, ratio kept, any size up to the whole screen and beyond. Instead of the quotes: clipboard, screen (a screenshot; from=X,Y,W,H at the end for a part of it) or @id from the list of drawings (moves or resizes that one))
@@ -53,6 +56,10 @@ pad "Name" delete         (only when they ask)
 standby                   (you stop listening until the user calls you by name: when they want you to, or want to talk to someone else for a while. Asked for after some work, write it as the last line, once that work is really done. If an agent does that work, put it in its then instead; if a background command does, write it when you are told that it ended)
 recall                    (what was said near you while you were on standby in the last half hour, next turn: when the user means something they said that you do not find in the conversation)
 standby auto              (you notice by yourself that they talk to somebody else now, see Not for you below)
+- Hooks: to do something later, when something happens, write a hook. TRIGGERS: agent Name done|failed|ended (ended is done, failed or stopped), agents all ended, command job-2 done|failed|ended, message from "Sam" [in "Signal"] (seen in desktop notifications), screen shows "words", screen loses "words", screen changes (what is visible on this screen; area= is a part of the screenshot), window "part of title" opens|closes, file "~/path/*.pdf" changes, in 10m, at 18:30; joined with and / or (and binds tighter, no brackets, all parts of an and must have happened, in any order). do is the whole task for yourself later, with every wish of the user and all you need to know from now (who, which app, where): you will not remember. Several actions go in one do. repeat only when they mean every time ("whenever", "each time", or answering someone as a standing job); in 30m with repeat is every 30 minutes; for= ends it. to="Sam" only if they want the message to Sam to go out by itself: it is then sent without asking. Never wait in place for what takes more than a few seconds: set a hook and write done. If it is so already, do it now. Examples:
+  "Respond to Sam when he messages" -> hook "answer Sam" when='message from "Sam"' do="Open the chat with Sam where the message came, answer it in the user's voice and send it" to="Sam"
+  "When all agents are done, open the result" -> hook "open results" when='agents all ended' do="Open what the agents made and tell the user in a sentence how it went"
+  "If the Builder agent fails, tell me why" -> hook "Builder fails" when='agent Builder failed' do="Read Builder's report and tell the user in one or two sentences why it failed"
 - The task of an agent must make sense to someone who heard nothing else: the goal and every wish of the user, none of your own. It gets a new folder of its own: name a folder, as dir or in the task, only if the user did. then is what the user wants on the screen afterwards, like opening the result. effort is medium, or high to xhigh for what is really hard. Give a model only if the user names one.
 - When asked to adopt or follow an existing T3 thread, use agent adopt. Use the title or ID the user named. If ambiguous, ask which match.
 - After agent start, adopt, tell, ask, stop or open write only done, in the same turn: the user hears by itself what is under way. Never wait for an agent or read it to see whether it is finished: that comes to you as a new task.
@@ -74,6 +81,41 @@ standby auto              (you notice by yourself that they talk to somebody els
 """
 NEEDS = {"adopt": 1, "start": 1, "tell": 2, "ask": 2, "read": 1, "stop": 1, "open": 0}
 _TOKEN = re.compile(r"""\s*(?:([a-z]+)=)?("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']\S*)""", re.S)
+
+
+SCREEN = re.compile(r"\bscreen\s+(?:shows|loses|changes)\b", re.I)  # A hook that has to look.
+
+
+def hook(raw, rest, index):
+    how = 'write hook "Name" when=\'TRIGGERS\' do="what you do then" [repeat] [for=2h] [to="Sam"] [area=X,Y,W,H], or hook stop "Name"|all'
+    words, args, at = [], {}, 0
+    while at < len(rest):
+        token = _TOKEN.match(rest, at)
+        if not token:
+            return Rejected(raw, how, index)
+        if token[1]:
+            args[token[1]] = commands._unquote(token[2])
+        else:
+            words.append(token[2])  # With its quotes, to tell a name from stop and repeat.
+        at = token.end()
+    if words[:1] == ["stop"]:
+        if args or len(words) < 2:
+            return Rejected(raw, how, index)
+        return Command("hook", dict(op="stop", name=" ".join(map(commands._unquote, words[1:]))), raw, index)
+    repeat = words[1:] == ["repeat"]
+    area = re.fullmatch(r"(\d{1,5}),(\d{1,5}),([1-9]\d{0,4}),([1-9]\d{0,4})", args.get("area", ""))
+    if (len(words) != 1 + repeat or words[0][0] not in "\"'" or not {"when", "do"} <= args.keys()
+            or set(args) - {"when", "do", "for", "to", "area"} or "area" in args and not area):
+        return Rejected(raw, how, index)
+    try:
+        hooks.parse_when(args["when"])
+        if "for" in args:
+            hooks.duration(args["for"])
+    except ValueError as exc:
+        return Rejected(raw, str(exc), index)
+    return Command("hook", dict(op="add", name=commands._unquote(words[0]), when=args["when"], do=args["do"], repeat=repeat,
+                                until=args.get("for"), to=args.get("to", ""), area=area and [int(n) for n in area.groups()]),
+                   raw, index)
 
 
 LOOKS = ("highlight", "box", "circle", "underline", "cross", "arrow")
@@ -115,6 +157,8 @@ def parse(line, index=0):
         return Command("show", dict(source=commands._unquote(m[1])), raw, index)
     if re.match(r"show\s+[\"'~/]", raw):
         return Rejected(raw, 'write show "file or https address of a picture", or show screen', index)
+    if m := re.match(r"""hook\s+(?=["']|stop\s)(.+)$""", raw, re.S):  # "hook it up" is a sentence.
+        return hook(raw, m[1], index)
     m = re.match(r"(agent|run|sketch|place|mark|dictate|ability)\s+(.+)$", raw, re.S)
     # "place the cursor there" is a sentence.
     if not m or m[1] == "place" and not re.match(r"[\"'@~/]|https?:|(clipboard|screen)(\s+(-?\d|from=)|$)", m[2]):
@@ -353,6 +397,26 @@ async def execute(args, words, heard):
         return "T3 Code was asked to show it.", ""
     await request(op="stop", agent=agent)
     return f"{agent} was stopped.", f"I stopped {spoken(agent)}."
+
+
+async def set_hook(args, words, heard, screen):
+    """A hook line. Like execute. What the user is told is read aloud and stands on the screen: never the trigger's
+    words, or a screen trigger would see them."""
+    if args["op"] == "stop":
+        names = ", ".join((await request(op="unhook", hook=args["name"]))["names"]) or args["name"]
+        return f"Stopped the hooks: {names}.", f"I stopped watching for {names}."
+    # Only these may get the hook's message without another question: who is waited for, or whom the user named.
+    senders = {t["from"].casefold() for group in hooks.parse_when(args["when"]) for t in group if t.get("from")}
+    said = set(re.findall(r"\w+", heard.casefold()))
+    names = [n for n in (x.strip() for x in args["to"].split(",")) if n]
+    to = [n for n in names if n.casefold() in senders or (w := re.findall(r"\w+", n.casefold())) and said.issuperset(w)]
+    reply = await request(op="hook", timeout=60, request=words, screen=screen, to=to,
+                          **{k: args[k] for k in ("name", "when", "do", "repeat", "until")})
+    told = (f"Hook {reply['hook']['name']} is set. When it happens you get it as a new task: write done now, unless "
+            "something on the screen is left to do.")
+    if dropped := [n for n in names if n not in to]:
+        told += f" The user did not name {', '.join(dropped)}, so they will be asked before a message goes there."
+    return told, "I'll watch for that."
 
 
 async def run(command, dir=None):
