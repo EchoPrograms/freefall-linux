@@ -881,4 +881,24 @@ box.button.clicked()
 assert not box.win.get_visible() and not box.name
 g.send(op="ask")
 assert sent()[0]["pad"] == ""
+# A voice that was idle is woken, unheard, while the user still speaks. Talk in the room leaves it alone.
+woken, real = [], app.background
+app.background = lambda fn: fn.__qualname__.startswith("Guide.stir") and woken.append(fn)
+g.wake()
+g.voice, g.listening, g.tts, g.standby = mic, True, True, True
+g.voiced = time.monotonic() - app.UNUSED - 1
+hear(speaking=True)
+assert g.standby and not woken
+hear(called=True)
+assert not g.standby and len(woken) == 1
+hear(speaking=True)
+assert len(woken) == 1  # Not for every sentence.
+g.voiced, g.standby = time.monotonic() - app.UNUSED - 1, True
+g.wake()  # Asked without the name, so known only after the sentence.
+assert len(woken) == 2
+g.voiced, g.tts = time.monotonic() - app.UNUSED - 1, False
+hear(speaking=True)
+assert len(woken) == 2  # Replies are not spoken.
+hear(speaking=False)
+app.background = real
 print("ok")

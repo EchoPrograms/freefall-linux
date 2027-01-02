@@ -38,15 +38,30 @@ final class Json {
     static boolean bool(Map<String, Object> m, String key) { return Boolean.TRUE.equals(m.get(key)); }
 
     static String write(Map<String, Object> m) {
-        StringBuilder b = new StringBuilder("{");
-        for (Map.Entry<String, Object> e : m.entrySet()) {
-            if (b.length() > 1) b.append(',');
-            quote(b, e.getKey());
-            b.append(':');
-            if (e.getValue() instanceof String) quote(b, (String) e.getValue());
-            else b.append(e.getValue());
-        }
-        return b.append('}').toString();
+        StringBuilder b = new StringBuilder();
+        value(b, m);
+        return b.toString();
+    }
+
+    private static void value(StringBuilder b, Object o) {
+        if (o instanceof String s) quote(b, s);
+        else if (o instanceof Map<?, ?> m) {
+            char sep = '{';
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                quote(b.append(sep), (String) e.getKey());
+                value(b.append(':'), e.getValue());
+                sep = ',';
+            }
+            b.append(m.isEmpty() ? "{}" : "}");
+        } else if (o instanceof List<?> l) {
+            char sep = '[';
+            for (Object e : l) {
+                value(b.append(sep), e);
+                sep = ',';
+            }
+            b.append(l.isEmpty() ? "[]" : "]");
+        } else if (o instanceof Double d && d == Math.rint(d) && Math.abs(d) < 1e15) b.append(d.longValue()); // as it was read
+        else b.append(o);
     }
 
     private static void quote(StringBuilder b, String v) {

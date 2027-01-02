@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import picture
 import spend
 import transcript
+from agents import ABOUT
 from ahead import composes, errand, informational, ready, remaining
 import compositor
 from name import CALL, fit
@@ -491,7 +492,8 @@ class Session:
                     "system",
                     PROMPT + f" Current screenshot size {w} by {h}."
                     if f
-                    else 'Reply conversationally in one short sentence. Use the freefall_commands tool with say "..." only. You have no screen or action tools for this turn.',
+                    else 'Reply conversationally in one short sentence. Use the freefall_commands tool with say "..." only. You have no screen or action tools for this turn.'
+                    + fit(ABOUT) * (not self.local),
                 )
             ]
             if talk := transcript.marked(r.get("talk", "")):

@@ -59,7 +59,7 @@ async def main():
     async def same(text):
         return text, None
 
-    native.query = window
+    native.query, c.session, c.screen = window, None, SimpleNamespace(clear=lambda: None, local=False)
     c.abilities, c.alexa, c.shortcuts = SimpleNamespace(take=take), SimpleNamespace(say=say), SimpleNamespace(translate=same)
     start = time.monotonic()
     await c.run(dict(id=1, question="Turn off the lamp", mode="drive", drive_consent=True, free=start + 2))

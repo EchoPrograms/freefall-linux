@@ -19,7 +19,8 @@ TAIL = 1 << 16
 JUDGE_TIMEOUT = 12
 PRIVATE = re.compile(
     r"\.ssh\b|\.gnupg|token|credential|auth\.(?:json|db)|\.env\b|keyring|secret|passw|\.netrc|id_rsa|id_ed25519"
-    r"|\.pem\b|\.key\b|cookies|\.aws\b|\.kube\b|shadow|environ|hosts\.yml|_history\b|\.password-store",
+    r"|\.pem\b|\.key\b|cookies|\.aws\b|\.kube\b|shadow|environ|hosts\.yml|_history\b|histfile|\.password-store|\.mozilla\b|logins\.json|key4\.db|\.claude\.json"
+    r"|\.config/freefall\b|state/freefall/[^/\s]*(?:json|[*?\[])|/proc/\S*[*?\[]",
     re.I,
 )
 PLAIN = {"ls", "cat", "head", "tail", "grep", "wc", "cut", "stat", "du", "df", "pgrep", "free", "uptime",
@@ -86,7 +87,7 @@ def reads_only(words):
     if name == "sort":
         return not has("--output", "--compress-program", short="o")
     if name == "uniq":
-        return len(args) - len(flags) <= 1  # A second file name is written to.
+        return sum(a == "-" or not a.startswith("-") for a in args) <= 1  # A second file name is written to. "-" is one too.
     if name == "jq":
         return not any("env" in a.lower() for a in args)
     if name == "file":
@@ -117,7 +118,7 @@ def reads_only(words):
         return len(rest) == 2 and rest[0] in ("-t", "--type") and rest[1].startswith("get_")
     if name == "hyprctl":
         rest = [a for a in args if a not in ("-j", "-i")]
-        return bool(rest) and rest[0] in GETTERS
+        return bool(rest) and rest[0] in GETTERS and not any(a.startswith("--b") for a in rest)  # --batch runs dispatchers.
     return False
 
 
@@ -140,11 +141,11 @@ def looks(command, cwd):
         recursive |= c[0] == "grep" and any(re.match(r"-[a-zA-Z]*[rR]|--(?:dereference-)?recursive", a) for a in c)
         if (recursive or c[0] == "gio") and any(other[0] == "cd" for other in cmds):
             return "judge"  # The folder is not the one checked here.
-        if recursive:
+        if recursive or c[0] == "rg":
             named = [a for a in c[1:] if not a.startswith("-")]
             # The pattern may be among them. Checking it too only errs towards the judge.
             roots = [Path(cwd, os.path.expanduser(a)).resolve() for a in named + (["."] if len(named) < 2 else [])]
-            if any(home.is_relative_to(r) or r.is_relative_to(home / ".config") for r in roots):
+            if any(recursive and home.is_relative_to(r) or r.is_relative_to(home / ".config") for r in roots):
                 return "private"
     return "safe"
 

@@ -56,13 +56,24 @@ assert "start" in t.told() and " end\n" in t.told() and len(t.said[-1][2]) < 160
 t.clear()
 t.add(USER, "One")
 first, known = once("A\n" + marked(t.told()) + "\nB", None)
-assert "user: One" in first and known == t.told()
+assert "user: One" in first and known[0] == t.told()
 same, known = once("A\n" + marked(t.told()) + "\nB", known)
-assert "One" not in same and same.startswith("A\n") and same.endswith("\nB") and known == t.told()
+assert "One" not in same and same.startswith("A\n") and same.endswith("\nB") and known[0] == t.told()
 t.add(USER, "Two")
 more, known = once("A\n" + marked(t.told()) + "\nB", known)
 assert "One" not in more and "user: Two" in more and "Two" not in once(marked(t.told()), known)[0]
-assert "user: One" in once(marked(t.told()), "[00:00] user: Other\n")[0] and once("No talk", known) == ("No talk", known)
+assert "user: One" in once(marked(t.told()), ("[00:00] user: Other\n", ()))[0] and once("No talk", known) == ("No talk", known)
+
+# The same for what seldom changes. A change, a change back and a new thread bring all of it.
+memory, agents_now = (transcript.standing(x) for x in ("Your memory:\n1. Likes teal.", "Agents: none."))
+first, known = once(f"{memory}\n{agents_now}\nB", None)
+assert "teal" in first and "none" in first
+same, known = once(f"{memory}\n{agents_now}\nB", known)
+assert "teal" not in same and "Your memory:" in same and same.endswith("\nB")
+changed = transcript.standing("Your memory:\n1. Likes red.")
+more, known = once(f"{changed}\n{agents_now}\nB", known)
+assert "red" in more and "teal" not in more and "<standing>" not in more.split("B")[0].split("</standing>")[1]
+assert "teal" in once(f"{memory}\nB", known)[0] and "red" in once(changed, None)[0] and transcript.standing("") == ""
 
 # Quick answers get the newest lines, and all of it when nobody can look further.
 t.clear()

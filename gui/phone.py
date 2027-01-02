@@ -38,7 +38,8 @@ LOCK_WAIT, UNLOCK_WAIT, PASSWORD_WAIT = 5, 3, 8
 LIVE_EVERY, LIVE_FAST, LIVE_AHEAD = 0.1, 0.04, 2  # Seconds between pictures, and how many may be under way: more would only make them late.
 MAX_FRAME, HELLO_FRAME = 32 << 20, 16 << 10
 TO_BAR = ("mic", "say", "answer", "stop", "hush", "clear", "sound", "tasks", "task", "tell", "model",
-          "screen", "override", "companion", "laptop", "do", "notes")
+          "screen", "override", "companion", "laptop", "do", "notes",
+          "kept", "keep", "later")
 # What a phone that waits does to have the bar again.
 TAKES = ("say", "tell", "clear", "answer", "stop")
 OWN_EVENTS = ("welcome", "pair", "denied", "lock", "bar", "web", "monitors")

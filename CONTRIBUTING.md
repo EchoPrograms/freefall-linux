@@ -17,6 +17,8 @@ Run the tests that fit your change before you send it.
 - A new branch of logic gets a small check in the matching `test_*.py`.
 - A new feature of the Android app also goes into the web app (`phone/web`).
 - Anything that acts on the desktop goes through the safety gate.
+- A new ability, spoken command, button or setting also goes into the prompt (`PROMPT` or `ABOUT` in `gui/agents.py`), or
+  Freefall does not know that it has it.
 
 ## Adding a desktop
 

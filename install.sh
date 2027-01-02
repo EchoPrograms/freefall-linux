@@ -93,6 +93,7 @@ check_required() {
     fi
     need "has pactl && has parec && has paplay" libpulse pulseaudio-utils pulseaudio-utils pulseaudio-utils
     need "has jq" jq jq jq jq
+    need "has bwrap" bubblewrap bubblewrap bubblewrap bubblewrap
     need "has curl" curl curl curl curl
     need "has tar && has find && has diff && has grep" "tar findutils diffutils grep" "tar findutils diffutils grep" "tar findutils diffutils grep" "tar findutils diffutils grep"
     need "has notify-send" libnotify libnotify-bin libnotify libnotify-tools

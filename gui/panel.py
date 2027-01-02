@@ -64,6 +64,14 @@ def usage_text(usage):
             continue
         parts = [f"{name} {max(0, 100 - used)}% left" + (f", resets {at}" if at else "") for name, used, at in windows]
         lines.append(f"{title} usage: " + "; ".join(parts))
+    speed = [
+        f"{name.title()} {w['name']} {w['speed']:g}%"
+        for name in ("codex", "claude")
+        for w in ((usage or {}).get(name) or {}).get("windows") or []
+        if w.get("speed") and "model" not in w
+    ]
+    if speed:
+        lines.append("Speed of use now, share of the window per hour: " + ", ".join(speed))
     burn = [
         f"{model} {b['five_hour_per_hour']}%"
         for model, b in ((usage or {}).get("burn") or {}).items()

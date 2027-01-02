@@ -91,6 +91,7 @@ updates an app with one signed by the same key. What the app does: [guide](guide
 | Commands it wants to judge, and work you give to agents | Claude or Codex, also when the bar uses another model. |
 | Orders for lights and music, if you set up Alexa | Amazon. |
 | Phone audio and screen, if you use the app | Your own computer, through Tailscale. |
+| What you say, write or show to the phone app without the computer, with your notes and memories | OpenAI (Codex), and Amazon for Alexa. If Android has no recognition on the phone itself, your voice goes to its speech service. |
 | Pictures you ask for by web address | That web server. |
 
 There is no telemetry of its own. The programs it uses (Codex, Claude Code, Tailscale, FastFlowLM) have their own terms

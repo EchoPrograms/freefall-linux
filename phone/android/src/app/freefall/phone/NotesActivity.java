@@ -76,7 +76,11 @@ public class NotesActivity extends Activity {
             finish();
             return;
         }
-        int wrong = !session.connected ? session.connecting() ? R.string.connecting : R.string.not_connected
+        boolean local = session.local();
+        List<Session.Note> shown = local
+                ? session.store.notes().stream().map(n -> new Session.Note(n.name(), n.text())).toList() : session.notes;
+        int wrong = local ? shown.isEmpty() ? R.string.no_notes : 0
+                : !session.connected ? session.connecting() ? R.string.connecting : R.string.not_connected
                 : !session.barUp ? R.string.no_bar
                 : session.locked ? R.string.locked
                 : session.notes == null ? R.string.loading_notes
@@ -84,7 +88,7 @@ public class NotesActivity extends Activity {
         if (wrong != 0) set(message, getString(wrong));
         show(message, wrong != 0);
         show(scroll, wrong == 0);
-        if (wrong == 0) notes(session.notes);
+        if (wrong == 0) notes(shown);
     }
 
     /** The views of a note stay, and with them a selection in them. */
@@ -115,12 +119,25 @@ public class NotesActivity extends Activity {
         list.removeViews(notes.size(), list.getChildCount() - notes.size());
     }
 
+    /** Only the phone's own notepad: a long press on a name. */
+    private boolean delete(String name) {
+        if (!session.local()) return false;
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.remove_entry).setMessage(name)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.remove, (dialog, which) -> {
+                    String why = session.remove(() -> session.store.noteDelete(name));
+                    if (why != null) android.widget.Toast.makeText(this, why, android.widget.Toast.LENGTH_LONG).show();
+                }).show();
+        return true;
+    }
+
     private LinearLayout entry() {
         LinearLayout l = box(this, LinearLayout.VERTICAL);
         TextView head = text(this, 18, R.color.text);
         head.setTypeface(Typeface.DEFAULT_BOLD);
         head.setAccessibilityHeading(true);
         head.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 4));
+        head.setOnLongClickListener(v -> delete(((Session.Note) l.getTag()).name()));
         TextView body = text(this, 16, R.color.text);
         body.setTextIsSelectable(true);
         body.setPadding(dp(this, 16), 0, dp(this, 16), dp(this, 12));
