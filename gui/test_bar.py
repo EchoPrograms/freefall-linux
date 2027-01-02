@@ -93,6 +93,7 @@ def task(text="Do it"):
     g.voice = mic
     g.tts = False
     hear(text=text)
+    g.joining = None  # It is at work: what is said now is no rest of the request.
     sent()
 
 
@@ -479,6 +480,7 @@ def begin(text="Write a long report"):
     hear(text=text)
     assert g.acting and not g.standby
     sent()
+    g.joining = None
 
 
 begin()

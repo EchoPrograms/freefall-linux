@@ -485,6 +485,10 @@ computer's screen and use it with your own mouse, fingers and keyboard.
 
 ## Data flow
 
+You can pause in a request. Freefall already thinks, but says and does nothing until you have been quiet for about 1.4 s, or 2 s
+when the sentence seems to go on. What you add before the answer starts belongs to the same request. "Stop" works at once, and
+so do instant commands.
+
 Audio stays on your computer. Kokoro 82M makes the speech on the CPU (about 600 MB of memory while the bar is open). A
 temporary PipeWire echo canceller routes only this session's input and speech output. Silero detects speech and Parakeet
 transcribes it. In Drive, finished steps of a sentence can trigger actions and reach the model before you stop talking.

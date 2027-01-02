@@ -33,7 +33,7 @@ from overlay import Gdk, Gtk, Ink, Layer, Pango, surface
 from padbox import PadBox
 from panel import BUSY, OPEN, Crew, Panel, flat, option, summary, usage_text
 from remote import Remote
-from speak import RATE, VOICES, SpeechStream, pieces
+from speak import RATE, VOICES, SpeechStream, parts, pieces
 from tab import Tab
 from standby import AROUND, LONGEST, NOT_ME, PAUSE, called, dozes, named, recall, refers, request, scene
 from transcript import EVENT, ME, USER, Transcript
@@ -164,6 +164,9 @@ HIDE_BAR = re.compile(
 PER_WORD, MIN_READ, AFTER_READ, QUESTION = 0.35, 5, 3, 30
 LINGER = 4
 HOLD = 1.5  # For the rest of a sentence that cannot have ended.
+# The model starts at once, but nothing is said or done until the user has been quiet this long after their words were
+# recognised, which is 0.4 s after the last one. The recogniser often leaves out the full stop when more follows.
+SETTLE, DOUBT = 1.0, 1.6
 TICK = 0.2
 UNUSED = 60  # Seconds without speaking, after which the voice may have been swapped out.
 IDLE = 20  # Seconds without a request or work, then it goes on standby.
@@ -280,6 +283,9 @@ class Guide:
         self.dictating = self.commanding = False  # commanding: a request made during dictation runs.
         self.dictated = []
         self.held, self.holding = "", None  # An unfinished sentence and its timer.
+        self.patience = self.quiet_until = 0  # How long the next answer waits for more words, and until when this one does.
+        self.joining = None  # What was just asked and the history before it, while more words still belong to it.
+        self.acted = None  # The epoch of the last action.
         self.detail, self.full, self.detail_until = "", "", 0
         self.timed = self.spoke = self.asked = self.expired = None
         self.summary = ""  # Of the open question.
@@ -1434,6 +1440,7 @@ class Guide:
                 self.refresh()
                 return
             if ev.get("action"):
+                self.acted, self.joining = self.epoch, None  # Asking again would do it twice.
                 self.action = (ev.get("label") or ev["action"].capitalize()) + "…"
                 self.detail_until = time.monotonic() + LINGER
                 self.refresh()
@@ -2149,7 +2156,12 @@ class Guide:
             if self.partial:
                 self.stir()
                 self.hold_off()  # Wait for the end of this sentence.
-                if self.acting or self.dictating:
+                if self.goes_on():
+                    text, history = self.joining
+                    self.cancel_turn()
+                    self.transcript.drop(self.turn)
+                    self.held, self.history = text, history
+                elif self.acting or self.dictating:
                     # Let the speaker be heard. What they say decides the rest.
                     self.stop_speech()
                 else:
@@ -2202,7 +2214,22 @@ class Guide:
             self.held = text
             self.holding = GLib.timeout_add(int(HOLD * 1000), self.flush)
             return
+        if not (alone or self.dictating or self.acting):
+            self.patience = SETTLE if text.rstrip().endswith((".", "?", "!")) else DOUBT
+        self.quiet_until = time.monotonic() + self.patience
+        turn, history = self.turn, self.history
         self.ask(text, voice=True)
+        if self.turn == turn:
+            self.quiet_until = 0  # The bar did it itself.
+        elif self.patience and self.acted != self.epoch:
+            self.joining = text, history
+        self.patience = 0
+
+    def goes_on(self):
+        """Whether new words belong to the last request: nothing was said or done about it yet."""
+        # It takes up to 0.4 s until a voice is noticed. A task that began is told instead, see steer().
+        return bool(self.joining) and not self.dictating and (
+            time.monotonic() < self.quiet_until + 0.4 or not self.acting and bool(self.pending or self.speech))
 
     def hold_off(self):
         if self.holding:
@@ -2365,6 +2392,7 @@ class Guide:
             self.refresh()
 
     def steer(self, text, now):
+        self.joining = None
         self.steered = self.epoch
         self.active = time.monotonic()
         self.prompt += " / then: " + text
@@ -2374,6 +2402,7 @@ class Guide:
 
     def run(self, text, voice, **extra):
         """Start a turn of the model."""
+        self.joining = None
         self.ensure_worker()
         self.action = None
         self.pending = True
@@ -2393,7 +2422,7 @@ class Guide:
         self.prompt = text
         self.detail = self.full = ""  # The last task's.
         self.refresh()
-        request = dict(self.request(text, voice), op="ask", progress="", **extra)
+        request = dict(self.request(text, voice), op="ask", progress="", settle=self.patience, **extra)
         self.turn += 1
         if not extra.get("late"):  # Else it is there since it was said.
             self.transcript.add(EVENT if extra.get("event") else USER, text, self.turn)
@@ -2476,12 +2505,12 @@ class Guide:
         return self.mouth
 
     def utter(self, mouth, voice, piece, speed):
-        """The sound of a piece. None if the voice has stopped. The caller holds self.talking."""
+        """The sound of a piece, in parts. EOFError if the voice has stopped. The caller holds self.talking."""
         mouth.stdin.write(json.dumps([voice, piece, speed]).encode() + b"\n")
         mouth.stdin.flush()
-        size = mouth.stdout.read(4)
-        self.voiced = time.monotonic()
-        return mouth.stdout.read(int.from_bytes(size, "little")) if len(size) == 4 else None
+        for pcm in parts(mouth.stdout):
+            self.voiced = time.monotonic()
+            yield pcm
 
     def stir(self):
         """An idle voice gets swapped to disk, and reading it back takes over a second. Do that while the user still speaks."""
@@ -2491,8 +2520,9 @@ class Guide:
         mouth, voice = self.ensure_mouth(), VOICES[self.speaker][0]
 
         def work():
-            with suppress(OSError, ValueError), self.talking:
-                self.utter(mouth, voice, "Ready.", 1.0)  # Never played.
+            with suppress(OSError, ValueError, EOFError), self.talking:
+                for _ in self.utter(mouth, voice, "Ready.", 1.0):  # Never played.
+                    pass
 
         background(work)
 
@@ -2512,18 +2542,26 @@ class Guide:
         mouth, voice = self.ensure_mouth(), VOICES[self.speaker][0]
 
         def play():
+            def heard(pcm):
+                while (left := self.quiet_until - time.monotonic()) > 0 and p.poll() is None:
+                    time.sleep(min(left, 0.05))  # The user may go on speaking.
+                if p.poll() is None:
+                    if self.speech is p:
+                        self.joining = None
+                    with suppress(OSError):  # Interrupted. The rest of this piece still has to be read.
+                        p.stdin.write(pcm)
+                        p.stdin.flush()
+
             try:
                 for piece in (text if isinstance(text, SpeechStream) else pieces(text)):
                     with self.talking:
                         if p.poll() is not None:  # Interrupted.
                             break
                         percent = self.remote.speech_speed if phone else self.details.speech_speed
-                        pcm = self.utter(mouth, voice, piece, percent / 100)
-                        if pcm is None:
-                            GLib.idle_add(self.report_error, "The voice stopped working.", "voice")
-                            break
-                    p.stdin.write(pcm)
-                    p.stdin.flush()
+                        for pcm in self.utter(mouth, voice, piece, percent / 100):
+                            heard(pcm)
+            except EOFError:
+                GLib.idle_add(self.report_error, "The voice stopped working.", "voice")
             except OSError:
                 pass  # Playback was interrupted, or the bar is closing.
             finally:
@@ -2549,7 +2587,7 @@ class Guide:
         if asking := self.asking:  # Not answered: it stays open in the panel.
             self.asking = None
             self.ack(asking)
-        self.action = None
+        self.action = self.joining = None
         self.epoch += 1
         self.pending = False
         self.body.set_opacity(1)

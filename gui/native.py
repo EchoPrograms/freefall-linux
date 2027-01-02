@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -464,6 +465,7 @@ class Connection:
         self.provider = provider
         self.out = emit
         self.quiet = False  # Running a step while the user is still speaking.
+        self.free = 0  # Until then the user may go on speaking, so nothing is done yet.
         self.blocked = False
         self.session = self.desktop = None
         self.task = None
@@ -500,6 +502,11 @@ class Connection:
             self.out(**data)
         elif "failure" in data:
             self.blocked = True
+
+    async def settled(self):
+        """Thinking begins in the pause after the user's words. Acting waits until it is clear that they were the last."""
+        if (left := self.free - time.monotonic()) > 0:
+            await asyncio.sleep(left)
 
     async def ahead(self, r):
         """Run one step of an unfinished sentence. True if it fully worked."""
@@ -998,6 +1005,9 @@ class Connection:
         if not isinstance(cmd, Command):
             raise ValueError("Invalid Freefall command")
         v = cmd.verb
+        if self.free > time.monotonic() and v not in ("answer", "say", "done", "note", "task", "wait", "inspect"):
+            await self.settled()
+            return await self.dispatch(item)  # It may have been stopped meanwhile.
         if (b := s.planning) and not (self.steered and self.steered[-1][1] in b.feedback):  # Else written before it knew of the words.
             if v in ERRANDS:
                 b.errand = getattr(b, "errand", "") and "ran"
@@ -1324,6 +1334,7 @@ class Connection:
                 "confirm.reply", confirm_id=d["confirm_id"], approved=False
             )
         elif kind == "confirm.request":
+            await self.settled()
             self.confirm_id = d["confirm_id"]
             self.emit(id=self.key, confirm=dict(d, summary=s.question if (s := self.session) else ""))
         elif kind == "say":
@@ -1358,6 +1369,7 @@ class Connection:
 
     async def run(self, r):
         self.key = r["id"]
+        self.free = r.get("free", 0)
         self.event = bool(r.get("event"))
         self.written = self.answer = self.summary = self.error = self.opened = (
             self.last
@@ -1386,6 +1398,8 @@ class Connection:
             going = not (self.event or self.quiet) and resumes(text) and bool(self.unfinished())
             if r.get("mode") == "drive" and r.get("drive_consent") is True and not r.get("event") and not going:
                 reply = None
+                if re.search(r"\binstant\b|\bwhen i say\b|^my\b", text.lower()):  # A definition is saved at once.
+                    await self.settled()
                 if self.abilities and not self.quiet:
                     try:
                         reply = abilities.teaching(text)
@@ -1393,6 +1407,8 @@ class Connection:
                         reply = f"Could not save the instant command: {exc}"
                 if not reply and not (self.abilities and not self.quiet and abilities.exact(text)):
                     text, reply = await self.shortcuts.translate(text)
+                    if re.fullmatch(r"(?:open|press) [\w +'-]{1,60}", text) and (text != r["question"] or len(text.split()) < 4):
+                        self.free = 0  # Complete as it is, and harmless if more follows.
                 if reply:
                     self.written = self.answer = reply
                     self.view(done=True)
@@ -1400,6 +1416,7 @@ class Connection:
                 if text == r["question"] and self.abilities and not self.quiet and (
                     found := await self.abilities.take(text, (await query("activewindow")).get("class", ""))
                 ):
+                    self.free = 0
                     name, do = found
                     if name in (abilities.LIGHTS, abilities.MUSIC):
                         self.emit(id=self.key, action="ability", label=name.capitalize(), detail="")

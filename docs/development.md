@@ -23,7 +23,7 @@ One test by hand, from `ROOT/gui`:
 With a desktop, from `ROOT/gui`. `../lab/enter.sh` starts a disposable headless Hyprland in bubblewrap with a throwaway
 home. It needs Hyprland, hyprlock, bwrap, jq and a graphics device:
 
-    for t in bar panel plugin_menu local_menu speech only_me; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
+    for t in bar pause panel plugin_menu local_menu speech only_me; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
     ../lab/enter.sh timeout 240 python3 ~/.local/opt/freefall/gui/test_remote.py    # without timeout it ends with 143 although it prints ok
     for t in phone draw; do setsid -w python3 test_$t.py; done
     ../lab/enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/mute_probe.py    # mute and unmute, real audio server
@@ -101,7 +101,8 @@ With a local model the worker primes the system prompt with a one-token request 
 cache reuse it for screen questions. The
 Codex worker shares one app-server and opens its threads at startup without sending a request or screenshot. It reuses an
 ephemeral thread for up to 12 turns with the same instructions. Chat has no tools and a separate thread from desktop
-planning. An interruption drops the thread. Spoken playback starts at a sentence boundary or when the reply ends.
+planning. An interruption drops the thread. Spoken playback starts at the first
+punctuation or after 15 words, and not before the user has been quiet for long enough ([voice-latency.md](voice-latency.md)).
 
 The word lists for acting while you speak are in `gui/ahead.py` (`test_ahead.py`). Reading times for written text are
 `PER_WORD`, `MIN_READ` and `AFTER_READ` in `gui/app.py`; the standby delay is `IDLE` there. Claude handling is checked

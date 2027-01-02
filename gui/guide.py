@@ -619,6 +619,7 @@ class Session:
             while line := await reader.readline():
                 r = json.loads(line)
                 op = r["op"]
+                r["free"] = time.monotonic() + r.pop("settle", 0)  # When it may act, see Connection.settled.
                 if op in ("candidate", "ask") and r.get("image") and not self.local:
                     from desktop import query
 
