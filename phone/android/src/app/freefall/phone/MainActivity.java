@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -46,6 +48,7 @@ public class MainActivity extends Activity {
     }
 
     private Session session;
+    private AlertDialog webDialog;
     private final Map<Session.Item, Row> rows = new HashMap<>();
     private boolean resumed, talks;
     private int way; // the orientation seen last
@@ -90,6 +93,11 @@ public class MainActivity extends Activity {
         }
         uris.removeIf(u -> u == null);
         if (!uris.isEmpty()) session.attach(session.draft, uris);
+    }
+
+    @Override protected void onDestroy() {
+        if (webDialog != null) webDialog.dismiss(); // or it goes on being updated
+        super.onDestroy();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -526,6 +534,82 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void webApp() {
+        LinearLayout all = box(this, LinearLayout.VERTICAL);
+        int pad = dp(this, 12);
+        all.setPadding(pad, pad, pad, 0);
+        TextView status = text(this, 16, R.color.text);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView url = text(this, 16, R.color.text);
+        url.setTextIsSelectable(true);
+        LinearLayout address = box(this, LinearLayout.HORIZONTAL);
+        address.addView(button(this, R.string.copy, v -> getSystemService(ClipboardManager.class)
+                .setPrimaryClip(ClipData.newPlainText(getString(R.string.web_app), url.getText()))));
+        address.addView(button(this, R.string.share, v -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url.getText().toString()),
+                null))));
+        TextView label = text(this, 14, R.color.secondary);
+        label.setText(R.string.web_port);
+        EditText port = field(this, R.string.web_port_hint, InputType.TYPE_CLASS_NUMBER);
+        port.setFilters(new InputFilter[] {new InputFilter.LengthFilter(5)});
+        label.setLabelFor(port.getId());
+        Button change = button(this, R.string.web_change_port, v -> {
+            String typed = port.getText().toString();
+            int n = typed.matches("[0-9]{1,5}") ? Integer.parseInt(typed) : 0;
+            if (n < 1024 || n > 65535 || n == 47615) port.setError(getString(R.string.web_bad_port));
+            else session.setWebPort(n);
+        });
+        LinearLayout row = box(this, LinearLayout.HORIZONTAL);
+        row.addView(port, lp(0, WRAP, 1));
+        row.addView(change);
+        Button power = button(this, R.string.web_start, v -> {
+            if (session.web != null) session.setWeb(!session.web.on());
+        });
+        TextView error = text(this, 14, R.color.error);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        for (View v : new View[] {status, url, address, label, row}) all.addView(v);
+        LinearLayout.LayoutParams below = lp(WRAP, WRAP, 0);
+        below.topMargin = dp(this, 8);
+        all.addView(power, below);
+        all.addView(error);
+
+        String[] filled = {""}; // the port that was put into the field
+        Runnable update = () -> {
+            Session.Web w = session.web;
+            set(status, w == null ? getString(R.string.not_connected)
+                    : w.running() ? getResources().getQuantityString(R.plurals.web_running, w.browsers(), w.browsers())
+                    : getString(w.on() ? R.string.web_not_running : R.string.web_stopped));
+            boolean there = w != null && w.running() && !w.url().isEmpty();
+            set(url, there ? w.url() : "");
+            show(url, there);
+            show(address, there);
+            if (w != null) {
+                // what the user is typing stays
+                if (port.getText().toString().equals(filled[0])) {
+                    filled[0] = String.valueOf(w.port());
+                    set(port, filled[0]);
+                }
+                set(power, getString(w.on() ? R.string.stop : R.string.web_start));
+            }
+            change.setEnabled(w != null);
+            power.setEnabled(w != null);
+            set(error, w == null ? "" : w.error());
+            show(error, error.length() > 0);
+        };
+        ScrollView sheet = new ScrollView(this);
+        sheet.addView(all);
+        webDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.web_app)
+                .setView(sheet)
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        webDialog.setOnDismissListener(d -> session.screens.remove(update));
+        session.screens.add(update);
+        update.run();
+        webDialog.show();
+        session.askWeb();
+    }
+
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
         m.getMenu().add(0, 8, 0, R.string.companion_mode).setEnabled(session.connected);
@@ -534,6 +618,9 @@ public class MainActivity extends Activity {
         String count = session.working > 0 ? getString(R.string.tasks_working, session.working) : String.valueOf(session.tasks);
         m.getMenu().add(0, 10, 0, getString(R.string.tasks) + (session.tasks > 0 ? " (" + count + ")" : ""))
                 .setEnabled(session.connected);
+        m.getMenu().add(0, 12, 0, getString(R.string.web_app)
+                        + (session.web != null && session.web.running() ? " " + getString(R.string.web_menu_running) : ""))
+                .setEnabled(session.connected && session.web != null);
         m.getMenu().add(0, 6, 0, R.string.guide_model)
                 .setEnabled(session.connected && session.barUp && !session.guideModels.isEmpty());
         m.getMenu().add(0, 7, 0, R.string.background_model)
@@ -547,6 +634,7 @@ public class MainActivity extends Activity {
             switch (i.getItemId()) {
                 case 1 -> session.newConversation();
                 case 2 -> speechSpeed();
+                case 12 -> webApp();
                 case 6 -> modelPicker(true);
                 case 7 -> modelPicker(false);
                 case 8 -> startActivity(new Intent(this, CompanionActivity.class));

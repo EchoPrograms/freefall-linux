@@ -10,7 +10,7 @@
     freefall-crew            gui/crew.py       background agents and commands; outlives the bar
     freefall-curtain.service gui/curtain       blacks out a built-in screen (Hyprland)
     freefall-keyboard.service gui/curtain_keyboard.py  keeps an ASUS keyboard dark meanwhile
-    freefall-phone.service   gui/phone.py      link to the Android app over Tailscale
+    freefall-phone.service   gui/phone.py      link to the Android app and the web app over Tailscale
 
 The bar talks to its worker over stdin and stdout (JSON lines), to the crew over `$XDG_RUNTIME_DIR/freefall-guide/crew.sock`,
 and to the phone daemon over `phone.sock` there.
@@ -27,6 +27,7 @@ and to the phone daemon over `phone.sock` there.
 | Safety | `permission.py` (what asks first), with Freefall's gate |
 | Agents | `crew.py`, `workers.py` (Codex, Claude Code), `t3.py` (T3 Code), `agents.py` (the commands the model gives) |
 | Phone | `phone.py` (daemon), `remote.py` (inside the bar) |
+| Web app | `web.py` (HTTPS and WebSocket), `control.py` (mouse and keyboard), `webapp.py` (the bar's menu) |
 
 Each file starts with a short description of what it does.
 
@@ -36,7 +37,7 @@ Each file starts with a short description of what it does.
 - `hypr/freefall-wayland`: virtual pointer and keyboard. `wtype` types text.
 - `voxlock/`: keeps your voice and removes the others. The code is here, `install.sh` downloads its models.
 - `.venv/`, `kokoro/`, `silero.gguf`, and Parakeet in the Hugging Face cache: speech.
-- `phone/`: the Android app and [the protocol](../phone/PROTOCOL.md).
+- `phone/`: the Android app, the web app in `web/`, and [the protocol](../phone/PROTOCOL.md).
 - `lab/`: a disposable desktop and the task suite.
 
 ## User data

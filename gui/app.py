@@ -33,6 +33,7 @@ from speak import RATE, VOICES, SpeechStream, pieces
 from tab import Tab
 from standby import AROUND, LONGEST, NOT_ME, PAUSE, called, dozes, named, recall, refers, request, scene
 from transcript import EVENT, ME, USER, Transcript
+from webapp import WebApp
 
 try:
     from gi.repository import GLibUnix
@@ -440,6 +441,7 @@ class Guide:
         for name in ("show", "hide"):  # A question is never hidden.
             self.notice.connect_after(name, lambda *_: self.fold())
         self.remote = Remote(self, STATE / "phone.sock")
+        self.webapp = WebApp(STATE / "phone-ctl.sock", self.report_error)
         self.update_model()
         self.set_override(False)
         self.win.show_all()
@@ -1468,6 +1470,8 @@ class Guide:
                 item.set_active(key == options[scope + "Selected"])
                 item.connect("activate", lambda _, scope=scope, key=key: self.select_model(scope, key))
                 submenu.append(item)
+        self.model_picker.append(Gtk.SeparatorMenuItem())
+        self.model_picker.append(self.webapp.item())
         self.model_picker.show_all()
         self.model_picker.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, Gtk.get_current_event())
 
@@ -1502,7 +1506,7 @@ class Guide:
     def update_model(self):
         title, _, hint = BRAINS[self.brain] if self.brains else ("No model", "", "")
         self.model.set_label(title)
-        tip = "Choose the model, also for tasks"
+        tip = "Choose the model, also for tasks, or see the web app"
         if self.brain != self.next_model:
             tip = f"From the next request: {BRAINS[self.next_model][1]}"
         self.model.set_tooltip_text(tip)

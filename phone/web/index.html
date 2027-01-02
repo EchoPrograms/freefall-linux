@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<title>Freefall</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+
+<main id="setup" class="screen" hidden>
+  <form id="setup-form">
+    <h1>Freefall</h1>
+    <p id="setup-notice" aria-live="polite"></p>
+    <label id="code-box" hidden>Pairing code
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits">
+    </label>
+    <button id="connect" class="primary">Connect</button>
+    <button id="again" type="button" hidden>Try again</button>
+    <button id="cancel" type="button" hidden>Cancel</button>
+  </form>
+</main>
+
+<main id="main" class="screen" hidden>
+  <header class="bar">
+    <button id="ring" class="ring" aria-label="Usage">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle id="ring-dot" cx="24" cy="24" r="6"/>
+        <g id="ring-five"><path class="track" d="M10.21 21.57A14 14 0 0 1 37.79 21.57"/><path class="fill" pathLength="100" d="M10.21 21.57A14 14 0 0 1 37.79 21.57"/></g>
+        <g id="ring-week"><path class="track" d="M10.21 26.43A14 14 0 0 0 37.79 26.43"/><path class="fill" pathLength="100" d="M10.21 26.43A14 14 0 0 0 37.79 26.43"/></g>
+      </svg>
+    </button>
+    <button id="names" class="names" title="Model">
+      <span id="title">Freefall</span>
+      <span id="status" aria-live="polite"></span>
+    </button>
+    <button id="voice" class="icon" data-icon="sound"></button>
+    <button id="live" class="icon" data-icon="live"></button>
+    <button id="snapshot" class="icon" data-icon="snapshot" title="Picture of the laptop screen" aria-label="Picture of the laptop screen"></button>
+    <button id="menu" class="icon" data-icon="menu" title="Menu" aria-label="Menu" aria-haspopup="dialog"></button>
+  </header>
+  <div id="glance">
+    <button id="screen" class="chip"></button>
+    <button id="override" class="chip override"></button>
+  </div>
+  <p id="notice" class="error pad" aria-live="polite" hidden></p>
+  <div id="use-here" class="banner" hidden><span>Waiting for the assistant</span><button id="front">Use here</button></div>
+  <div id="locked" class="banner" hidden><span>The laptop is locked. Unlock it to see its screen and files.</span><button class="unlock">Unlock</button></div>
+  <div id="middle">
+    <button id="stage" aria-label="Laptop stage" hidden><canvas></canvas></button>
+    <div id="talk">
+      <div id="conversation"><div id="items"></div></div>
+      <p id="line" class="one-line"></p>
+      <div id="ask-place"></div>
+      <div id="composer"></div>
+    </div>
+  </div>
+</main>
+
+<main id="computer" class="screen" aria-label="Computer mode" hidden>
+  <header class="bar">
+    <button class="icon back" data-icon="close" title="Leave computer mode" aria-label="Leave computer mode"></button>
+    <button id="keys-state" class="keys-state" aria-live="polite"></button>
+    <select id="monitor" aria-label="Monitor" hidden></select>
+    <button id="keyboard" class="icon" data-icon="keyboard" title="Keys and keyboard" aria-label="Keys and keyboard" aria-pressed="false"></button>
+    <button id="fullscreen" class="icon" data-icon="fullscreen" title="Full screen" aria-label="Full screen"></button>
+    <button id="fold" class="icon" data-icon="message" title="Hide conversation" aria-label="Hide conversation"></button>
+  </header>
+  <div id="computer-body">
+    <div id="remote">
+      <div id="viewport" tabindex="0" role="application" aria-label="Laptop screen. Click or tap to control it.">
+        <canvas id="picture"></canvas>
+      </div>
+      <p id="waiting" aria-live="polite">Waiting for the picture…</p>
+      <div id="computer-locked" class="cover" hidden><p>The laptop is locked.</p><button class="primary unlock">Unlock</button></div>
+      <div id="computer-ask"></div>
+      <textarea id="soft" aria-label="Type on the laptop" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" rows="1"></textarea>
+    </div>
+    <aside id="side" aria-label="Conversation"></aside>
+  </div>
+  <div id="keys" role="toolbar" aria-label="Keys" hidden></div>
+</main>
+
+<main id="tasks" class="screen" hidden>
+  <header class="bar"><button class="icon back" data-icon="back" title="Back" aria-label="Back"></button><h2 id="tasks-title" class="one-line">Tasks</h2></header>
+  <p id="tasks-message" class="message" aria-live="polite"></p>
+  <div id="task-list" class="scroll"></div>
+  <div id="task-chat">
+    <p id="task-about" class="small pad"></p>
+    <div id="task-scroll" class="scroll"><div id="task-items"></div></div>
+    <p id="task-line" class="small pad"></p>
+    <div id="task-composer"></div>
+  </div>
+</main>
+
+<main id="notes" class="screen" hidden>
+  <header class="bar"><button class="icon back" data-icon="back" title="Back" aria-label="Back"></button><h2>Notepad</h2></header>
+  <p id="notes-message" class="message" aria-live="polite"></p>
+  <div id="note-list" class="scroll"></div>
+</main>
+
+<main id="pad" class="screen" hidden>
+  <div class="pad-left">
+    <header class="bar">
+      <button class="icon back" data-icon="close" id="pad-close"></button>
+      <h2 id="pad-status" class="one-line" aria-live="polite"></h2>
+      <button class="icon" id="pad-lock" data-icon="lock" title="Lock laptop" aria-label="Lock laptop"></button>
+      <button id="pad-override" class="chip override"></button>
+    </header>
+    <div id="plans"></div>
+    <div id="pad-out">
+      <div id="pad-stage" hidden><canvas aria-label="Live view"></canvas></div>
+      <div id="pad-words" class="scroll">
+        <p id="pad-notice" aria-live="polite"></p>
+        <div id="pad-locked" hidden><p>The laptop is locked.</p><button class="unlock">Unlock</button></div>
+        <p id="pad-error" class="error" aria-live="polite"></p>
+        <p id="pad-heard" class="small"></p>
+        <div id="pad-answer" class="said"></div>
+      </div>
+      <div id="pad-ask"></div>
+    </div>
+  </div>
+  <div id="pad-controls">
+    <div class="pad-cross">
+      <div class="rail"><h3>Light</h3><div>
+        <button class="icon" data-icon="brighter" data-do="brightness up" title="Brightness up" aria-label="Brightness up"></button>
+        <button class="icon" data-icon="dimmer" data-do="brightness down" title="Brightness down" aria-label="Brightness down"></button>
+        <button class="icon" id="pad-screen" data-icon="screen"></button>
+      </div></div>
+      <div class="cross"><h3>Desktop</h3>
+        <div><button class="icon" data-icon="fullscreen" data-do="fullscreen" title="Full screen" aria-label="Full screen"></button></div>
+        <div>
+          <button class="icon" data-icon="left" data-do="previous workspace" title="Previous workspace" aria-label="Previous workspace"></button>
+          <button class="icon" data-icon="live" id="pad-live" title="Live view" aria-label="Live view"></button>
+          <button class="icon" data-icon="right" data-do="next workspace" title="Next workspace" aria-label="Next workspace"></button>
+        </div>
+        <div><button class="icon" data-icon="window" data-do="next window" title="Next window" aria-label="Next window"></button></div>
+      </div>
+      <div class="rail"><h3 id="pad-volume">Sound</h3><div>
+        <button class="icon" data-icon="louder" data-do="volume up" title="Volume up" aria-label="Volume up"></button>
+        <button class="icon" data-icon="quieter" data-do="volume down" title="Volume down" aria-label="Volume down"></button>
+        <button class="icon" data-icon="soundOff" data-do="mute" id="pad-mute"></button>
+      </div></div>
+    </div>
+    <h3 id="pad-playing" class="one-line">Music</h3>
+    <div class="row">
+      <button class="icon" data-icon="previous" data-do="previous track" title="Previous track" aria-label="Previous track"></button>
+      <button class="icon" data-icon="play" data-do="play pause" id="pad-play"></button>
+      <button class="icon" data-icon="next" data-do="next track" title="Next track" aria-label="Next track"></button>
+    </div>
+    <div class="row talk-row">
+      <button class="icon" data-icon="new" id="pad-new" title="New conversation" aria-label="New conversation"></button>
+      <button class="icon" data-icon="standby" id="pad-standby"></button>
+      <button class="icon big" data-icon="mic" id="pad-mic"></button>
+      <button class="icon" data-icon="voice" id="pad-voice"></button>
+      <button class="icon" data-icon="stop" id="pad-stop" title="Stop" aria-label="Stop"></button>
+    </div>
+  </div>
+  <form id="pad-type" class="row">
+    <button type="button" class="icon" data-icon="notes" id="pad-notes" title="Notepad" aria-label="Notepad"></button>
+    <button type="button" class="icon" data-icon="tasks" id="pad-tasks" title="Tasks" aria-label="Tasks"></button>
+    <input id="pad-input" maxlength="4000" placeholder="Type a request" aria-label="Type a request" enterkeyhint="send">
+    <button class="icon" data-icon="send" id="pad-send" title="Send" aria-label="Send"></button>
+  </form>
+</main>
+
+<main id="viewer" class="screen" hidden>
+  <header class="bar">
+    <button class="icon back" data-icon="back" title="Back" aria-label="Back"></button>
+    <h2 id="viewer-title" class="one-line"></h2>
+    <button id="mono" aria-pressed="false" hidden>Monospace</button>
+    <button id="save" class="icon" data-icon="save" title="Save" aria-label="Save"></button>
+    <button id="share" class="icon" data-icon="share" title="Share" aria-label="Share"></button>
+  </header>
+  <div id="viewer-content"></div>
+</main>
+
+<dialog id="menu-dialog" aria-label="Menu"></dialog>
+
+<dialog id="unlock-dialog" aria-labelledby="unlock-title">
+  <form method="dialog" id="unlock-form">
+    <h2 id="unlock-title">Unlock the laptop</h2>
+    <label>Laptop password<input id="password" type="password" autocomplete="current-password" maxlength="500" required></label>
+    <div class="answers"><button type="button" class="close">Cancel</button><button class="primary">Unlock</button></div>
+  </form>
+</dialog>
+
+<dialog id="pick-dialog" aria-labelledby="pick-title">
+  <h2 id="pick-title"></h2>
+  <div id="pick-body"></div>
+  <div class="answers"><button class="close">Cancel</button></div>
+</dialog>
+
+<dialog id="web-dialog" aria-labelledby="web-title">
+  <h2 id="web-title">Web app</h2>
+  <p id="web-status" aria-live="polite"></p>
+  <p id="web-url"></p>
+  <p id="web-error" class="error" aria-live="polite"></p>
+  <form id="web-form">
+    <label>Port<input id="web-port" type="number" min="1024" max="65535" required></label>
+    <button>Change port</button>
+  </form>
+  <p class="small">Stopping the web app ends this page. Start it again from the Android app or the Freefall bar.</p>
+  <div class="answers"><button id="web-stop" type="button">Stop web app</button><button class="close">Close</button></div>
+</dialog>
+
+<div id="toast" aria-live="polite" hidden></div>
+<input id="files" type="file" accept="image/*" multiple hidden>
+</body>
+</html>

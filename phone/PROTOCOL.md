@@ -1,11 +1,13 @@
 # Freefall on the phone
 
-Three programs. The phone is a second microphone, speaker and screen for the one Freefall bar that runs on the laptop.
+Three programs, and a web app beside the Android one. The phone is a second microphone, speaker and screen for the one Freefall bar that runs on the laptop.
 
     Android app  <-- TCP over Tailscale, port 47615 -->  gui/phone.py (daemon, user service)  <-- unix socket -->  gui/remote.py (inside the bar)
 
 - The daemon listens only on the laptop's Tailscale IPv4 address. It checks who connects, pairs, locks and unlocks, takes snapshots, keeps the
   laptop awake, starts the bar when a phone connects, and passes everything else between the phone and the bar unchanged.
+- Several devices may be connected, and one of them has the bar. Another gets `{"ev":"bar","up":false}` and everything the daemon does itself.
+  It takes the bar with `front`, or by talking or typing. When the one with the bar goes, the next one has it.
 - The bar listens on `$XDG_RUNTIME_DIR/freefall-guide/phone.sock` (mode 0600). It accepts one connection at a time; a new one replaces the old one.
 
 ## Frames (both links, both directions)
@@ -22,6 +24,16 @@ Three programs. The phone is a second microphone, speaker and screen for the one
 
 Unknown JSON fields, `op` and `ev` values are ignored. Every side sends `{"op":"ping"}` / `{"ev":"ping"}` after 15 s without sending anything
 and closes the connection after 45 s without receiving anything.
+
+## The web app
+
+`gui/web.py` serves the files in `web/` at `https://<laptop>:47616` (the port can be changed) on the same Tailscale address, once it is switched on.
+Its page opens `wss://<laptop>:<port>/link` and speaks this protocol in binary messages: each holds one or more whole frames as above. Differences:
+
+- Pairing needs no `key`, and each browser has its own pairing beside the app's. There is no fingerprint: it unlocks with `password`.
+- The certificate is Tailscale's if the tailnet has HTTPS certificates on. Else it is self-signed, and the browser warns once.
+
+**A new feature of the Android app also goes into the web app**, and the other way round unless it makes no sense on a phone.
 
 ## Start of a connection
 
@@ -46,6 +58,16 @@ device) and the token. `key` is the public half of an EC P-256 key in the Androi
     {"op":"lock"}                            lock now
     {"op":"snapshot"}                        a picture of the laptop screen now, without the model
     {"op":"live","on":true}                  the laptop screen from now on, up to 10 pictures a second, until on:false or the end of the connection
+          "fast":true: up to 25 a second, for computer mode. "monitor":"DP-1": that one instead of the one in use. Sent again, it replaces the last
+    {"op":"front"}                           this device is looked at now: it gets the bar
+    {"op":"password","text":"..."}           types the password into the laptop's lock screen, which checks it. lock follows, after error if it was wrong
+    {"op":"input","kind":"move","x":0.5,"y":0.5}          the mouse, as fractions of the live picture. Needs a live view and an unlocked laptop
+    {"op":"input","kind":"button","button":"left","down":true,"x":0.5,"y":0.5}     left, right or middle. x and y may be missing
+    {"op":"input","kind":"scroll","dx":0,"dy":1}          in notches, whole numbers, down and right are positive. May have x and y
+    {"op":"input","kind":"key","key":"KeyA","down":true}  KeyboardEvent.code. The laptop repeats a held key itself
+    {"op":"input","kind":"text","text":"é"}               types any text
+    {"op":"input","kind":"release"}          lets go of everything that is held. Also happens when the connection ends
+    {"op":"web"}                             asks for the state of the web app. With "on":true or false it starts or stops, with "port":47700 it moves
     {"op":"seen"}                            after every live picture, once it is shown. Only two may be unanswered, so a slow network gets fewer
     {"op":"bye"}                             the user disconnects on purpose: locks at once what the phone had unlocked
     {"op":"ping"}
@@ -57,6 +79,11 @@ device) and the token. `key` is the public half of an EC P-256 key in the Androi
     B {"kind":"snapshot","mime":"image/jpeg","name":"Laptop 14:03"}
     B {"kind":"live","mime":"image/jpeg","name":"Laptop"}      replaces the last one. Not sent while nothing changes or the laptop is locked
     {"ev":"bar","up":false}    the bar is not there (starting, or closed). {"ev":"bar","up":true} when it is: the bar then sends its whole state, `state` first
+
+    {"ev":"monitors","items":["eDP-1","DP-1"],"shown":"eDP-1"}      during a live view, at its start and on a change
+    {"ev":"web","on":true,"running":true,"port":47616,"url":"https://laptop.example.ts.net:47616","browsers":1,"error":""}
+          the web app, after the welcome, on a change and as the answer to web. on: wanted. running: reachable. url: "" unless it runs.
+          browsers: connected now. error: a sentence, when it or the last change did not work. A port that cannot be used leaves all as it was
 
 ## Phone to bar (passed on)
 

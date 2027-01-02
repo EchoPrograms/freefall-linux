@@ -83,6 +83,8 @@ final class Session implements Link.Listener {
     String openTask = "";
     private boolean watching; // the tasks screen is visible
 
+    record Web(boolean on, boolean running, int port, String url, int browsers, String error) {}
+    Web web; // the web app on the laptop; null: not told, an old laptop never does
     boolean override; // nothing asks for permission
     record Note(String name, String text) {}
     List<Note> notes; // null: not told yet
@@ -182,7 +184,10 @@ final class Session implements Link.Listener {
         main.removeCallbacks(idle);
         if (started++ > 0) return;
         if (link == null && paired()) connect();
-        else askLive();
+        else {
+            if (connected) front();
+            askLive();
+        }
         background(false);
     }
 
@@ -455,6 +460,7 @@ final class Session implements Link.Listener {
         working = tasks = 0;
         screen = null;
         override = false;
+        web = null;
         noPad();
         askId = null;
         openHeard = openAnswer = null;
@@ -641,6 +647,15 @@ final class Session implements Link.Listener {
 
     private void askLive() { if (liveOn && started > 0) send(Json.of("op", "live", "on", true)); }
 
+    /** This device is looked at now: of several connected ones, it gets the assistant. */
+    private void front() { send(Json.of("op", "front")); }
+
+    void askWeb() { send(Json.of("op", "web")); }
+
+    void setWeb(boolean on) { send(Json.of("op", "web", "on", on)); }
+
+    void setWebPort(int port) { send(Json.of("op", "web", "port", port)); }
+
     /** What lies under the drawings. */
     Bitmap back() { return live != null ? live : back; }
 
@@ -775,6 +790,7 @@ final class Session implements Link.Listener {
                 notice = "";
                 locked = Json.bool(m, "locked");
                 challenge = Json.str(m, "challenge");
+                if (visible()) front(); // not when only the background service reconnects
                 sendSound();
                 askLive();
                 askAgain();
@@ -862,6 +878,11 @@ final class Session implements Link.Listener {
                 }
                 break;
             }
+            case "web":
+                web = new Web(Json.bool(m, "on"), Json.bool(m, "running"), m.get("port") instanceof Double n ? n.intValue() : 0,
+                        cut(Json.str(m, "url"), 500), m.get("browsers") instanceof Double n ? n.intValue() : 0,
+                        cut(Json.str(m, "error"), 500));
+                break;
             case "models":
                 guideModels = models(m.get("guide"));
                 agentModels = models(m.get("agent"));

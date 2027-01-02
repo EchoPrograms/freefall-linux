@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import socket
+import ssl
 import sys
 import tempfile
 from pathlib import Path
@@ -18,8 +19,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import control
 import lockscreen
 import phone
+import web
 
 temp = tempfile.TemporaryDirectory()
 ROOT = Path(temp.name)
@@ -43,7 +46,7 @@ elif name == "hyprctl" and "exec_cmd" in args[-1]:
     os.makedirs(root + "/proc/999999", exist_ok=True)
     open(root + "/proc/999999/comm", "w").write("hyprlock\n")
 elif name == "hyprctl" and args[:2] == ["-j", "monitors"]:
-    print(json.dumps([{"name": "other", "focused": False}, {"name": "eDP-1", "focused": True}]))
+    print(json.dumps([{"name": "other", "focused": False}, {"name": "eDP-1", "focused": True, "width": 1920, "height": 1200, "transform": 0}]))
 elif name == "hyprctl" and args[0] == "eval":
     os.remove(root + "/crashed")
 elif name == "grim":
@@ -56,9 +59,15 @@ for name in ("tailscale", "hyprlock", "hyprctl", "loginctl", "grim", "notify-sen
     (BIN / name).write_text(FAKE)
     (BIN / name).chmod(0o755)
 
-with socket.socket() as probe:
-    probe.bind(("127.0.0.1", 0))
-    port = probe.getsockname()[1]
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+port, web_port = free_port(), free_port()
 SHORT = dict(PORT=port, PROC=PROC, SYS=SYS, HELLO=1, STALL=0.5, TICK=0.05, LIVE_EVERY=0.02, RELOCK=0.6, ADDRESS_EVERY=0.1,
              MAINS_EVERY=0.05, LID_EVERY=0.05, SUSPEND_AFTER=0.3, BAR_WAIT=5)
 vars(phone).update(SHORT)
@@ -155,6 +164,48 @@ class Client:
         self.send(op="unlock", signature=base64.b64encode(signature).decode())
 
 
+class Browser(Client):
+    """The same over HTTPS and a WebSocket."""
+
+    async def request(self, path, **headers):
+        context = ssl.create_default_context(cafile=str(web.config().with_name("web.crt")))
+        self.raw, self.writer = await asyncio.open_connection("127.0.0.1", web_port, ssl=context)
+        lines = "".join(f"{k.replace('_', '-')}: {v}\r\n" for k, v in dict(Host="laptop", **headers).items())
+        self.writer.write(f"GET {path} HTTP/1.1\r\n{lines}\r\n".encode())
+        return (await asyncio.wait_for(self.raw.readuntil(b"\r\n\r\n"), 4)).decode()
+
+    async def open(self, origin="https://laptop", **hello):
+        head = await self.request("/link", Upgrade="websocket", Origin=origin, Sec_WebSocket_Version=13, Sec_WebSocket_Key="dGhlIHNhbXBsZSBub25jZQ==")
+        assert "101" in head and "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head, head
+        self.got = bytearray()
+        self.send(op="hello", version=1, device="Test browser", **hello)
+        return self
+
+    def write(self, data, opcode=2):
+        mask = b"\x01\x02\x03\x04"
+        size = bytes([0x80 | len(data)]) if len(data) < 126 else b"\xfe" + len(data).to_bytes(2, "big")
+        self.writer.write(bytes([0x80 | opcode]) + size + mask + web.unmask(data, mask))
+
+    def send(self, **fields):
+        self.write(phone.message(**fields))
+
+    async def readexactly(self, count):
+        while len(self.got) < count:
+            first, size = await self.raw.readexactly(2)
+            size = size if size < 126 else int.from_bytes(await self.raw.readexactly(2 if size == 126 else 8), "big")
+            data = await self.raw.readexactly(size)
+            if first & 15 == 8:
+                raise EOFError
+            if first & 15 == 2:
+                self.got += data
+        data = bytes(self.got[:count])
+        del self.got[:count]
+        return data
+
+    async def frame(self):
+        return await asyncio.wait_for(phone.read_frame(self), 4)
+
+
 async def denied(**hello):
     client = await Client().open(say=True, **hello)
     (kind, payload), = await client.closed()
@@ -173,6 +224,139 @@ async def bar_connection(reader, writer):
             bar_got.append(await phone.read_frame(reader))
     except (EOFError, OSError):
         pass
+
+
+async def browsers(daemon, token):
+    """The web app: its server, its pairing, and two devices at a time."""
+    assert "stopped" in await phone.ask("status") and not daemon.web
+    (ROOT / "screen").write_text("one")
+    shutil.rmtree(LOCK, ignore_errors=True)
+    app = await Client().open(token=token)
+    assert (await app.event("web"))["on"] is False
+    await wait(lambda: daemon.phone and daemon.phone.bar)
+
+    # Started and moved from a phone or the bar. A port that is taken changes nothing.
+    for bad in (80, 70000, "x", True, port):
+        app.send(op="web", port=bad)
+        assert "port must be" in (await app.event("web"))["error"]
+    app.send(op="web", on=True, port=web_port)
+    while not (status := await app.event("web"))["running"]:
+        pass
+    assert status["port"] == web_port and status["url"].endswith(f":{web_port}") and not status["error"]
+    assert web.config().with_name("web.key").stat().st_mode & 0o777 == 0o600
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        reply = json.loads(await phone.ask("web " + json.dumps(dict(port=taken.getsockname()[1]))))
+    assert "in use" in reply["error"] and reply["running"] and reply["port"] == web_port == web.settings()["port"]
+
+    # Pages, and who may open a link.
+    head = await Browser().request("/")
+    assert "200 OK" in head and "default-src 'none'" in head
+    for path in ("/../PROTOCOL.md", "/..%2fPROTOCOL.md", "//etc/passwd", "/nothing.js"):
+        assert "404" in await Browser().request(path)
+    for origin in ("https://evil.example", "http://laptop"):
+        assert "403" in await Browser().request("/link", Upgrade="websocket", Origin=origin, Sec_WebSocket_Version=13, Sec_WebSocket_Key="a")
+    whois(user=2)
+    try:
+        assert not await Browser().request("/")
+    except (EOFError, OSError):
+        pass
+    whois()
+
+    # Pairing keeps the app's own. The app's token does not work here.
+    client = await Browser().open(token=token)
+    assert (await client.event("denied"))["forget"]
+    code = (await phone.ask("pair")).split()[1]
+    client = await Browser().open(code=code)
+    welcome = await client.event("welcome")
+    mine = welcome["token"]
+    assert phone.paired() and mine not in web.config().read_text()
+
+    # The app keeps the bar until the browser is looked at, and has it again when that goes.
+    assert (await client.event("bar"))["up"] is False and daemon.phone.who == "app"
+    client.send(op="front")
+    assert (await client.event("bar"))["up"] is True and daemon.phone.who != "app"
+    while (await app.event("bar"))["up"]:
+        pass
+    app.send(op="mic", on=False)
+    app.send(op="notes", on=True)
+    await asyncio.sleep(0.1)
+    assert daemon.phone.who != "app"
+    client.send(op="say", text="x" * 300)
+    await wait(lambda: b"x" * 300 in bar_got[-1][1])
+    app.send(op="say", text="here")
+    assert (await app.event("bar"))["up"] is True
+    await wait(lambda: b"here" in bar_got[-1][1])
+
+    # Mouse and keyboard go to the monitor in the live view, and nothing stays held.
+    hands = ROOT / "hands"
+    (BIN / "freefall-wayland").write_text(f"""#!/usr/bin/python3 -IS
+import sys
+print("ready", flush=True)
+for line in sys.stdin:
+    open({str(hands)!r}, "a").write(line)
+    print("ok", flush=True)
+""")
+    (BIN / "wtype").write_text(f"#!/usr/bin/python3 -IS\nimport sys\nopen({str(hands)!r}, 'a').write('text ' + sys.stdin.read() + chr(10))\n")
+    for name in ("freefall-wayland", "wtype"):
+        (BIN / name).chmod(0o755)
+    control.HELPERS = ROOT / "none"
+    done = lambda: hands.read_text().splitlines() if hands.exists() else []
+    client.send(op="input", kind="key", key="KeyA", down=True)  # No live view: it goes nowhere.
+    client.send(op="live", on=True, fast=True)
+    assert (await client.event("monitors")) == dict(ev="monitors", items=["other", "eDP-1"], shown="eDP-1")
+    for event in (dict(kind="move", x=1, y=0.5), dict(kind="move", x=-4, y="no"), dict(kind="button", button="left", down=True),
+                  dict(kind="key", key="ControlLeft", down=True), dict(kind="key", key="KeyC", down=True),
+                  dict(kind="key", key="KeyC", down=True), dict(kind="key", key="Nonsense", down=True), dict(kind="scroll", dx=0, dy=2),
+                  dict(kind="text", text="h\u00e9\x1b")):
+        client.send(op="input", **event)
+    await wait(lambda: done()[-1:] == ["text h\u00e9"])
+    sent = [json.loads(line) for line in done()[:-1]]
+    assert [(e["op"], e.get("x"), e.get("y")) for e in sent[:2]] == [("move", 1919, 600), ("move", 0, 0)]
+    assert sent[2:] == [dict(op="button", code=272, down=True), dict(op="key", code=29, down=True), dict(op="modifiers", mods=4),
+                        dict(op="key", code=46, down=True), dict(op="scroll", dx=0, dy=2)]
+    client.writer.close()
+    await wait(lambda: len(daemon.phones) == 1)
+    ended = [json.loads(line) for line in done()[8:]]
+    assert dict(op="key", code=46, down=False) in ended and dict(op="modifiers", mods=0) in ended and dict(op="button", code=272, down=False) in ended
+
+    # Locked: no input but the password, and it locks again when the one who unlocked it goes, although the app stays.
+    client = await Browser().open(token=mine)
+    await client.event("welcome")
+    client.send(op="live", on=True)
+    await client.event("monitors")
+    lock_screen()
+    await wait(lambda: daemon.seen)
+    count = len(done())
+    client.send(op="input", kind="key", key="KeyA", down=True)
+    await asyncio.sleep(0.1)
+    assert len(done()) == count
+    phone.PASSWORD_WAIT = 0.3
+    client.send(op="password", text="wrong")
+    assert "password" in (await client.event("error"))["text"]
+    assert "text wrong" in done() and LOCK.exists() and "wrong" not in (ROOT / "log").read_text()
+    phone.PASSWORD_WAIT = 3
+    client.send(op="password", text="right")
+    await wait(lambda: done()[-1] == json.dumps(dict(op="key", code=28, down=False)) and "text right" in done())
+    shutil.rmtree(LOCK)
+    while (await client.event("lock"))["locked"]:
+        pass
+    assert MARKER.exists()
+    client.writer.close()
+    await wait(LOCK.exists)
+    assert len(daemon.phones) == 1
+    shutil.rmtree(LOCK)
+
+    # Stopping it ends the browsers and leaves the app.
+    client = await Browser().open(token=mine)
+    await client.event("welcome")
+    assert not json.loads(await phone.ask('web {"on": false}'))["running"]
+    await client.closed()
+    await wait(lambda: [p.who for p in daemon.phones] == ["app"])
+    app.send(op="bye")
+    await app.closed()
+    lock_screen()
 
 
 async def test():
@@ -447,11 +631,13 @@ async def test():
     await wait(lambda: calls("systemctl", "suspend"))
     assert not daemon.held("handle-lid-switch")
 
+    await browsers(daemon, token)
+
     # Forget locks and removes the pairing.
     client = await unlocked()
     assert "forgotten" in await phone.ask("forget")
     await client.closed()
-    assert LOCK.exists() and not phone.paired()
+    assert LOCK.exists() and not phone.paired() and not web.settings()["browsers"]
     assert "paired: no" in await phone.ask("status")
 
     daemon.stop.set()

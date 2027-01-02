@@ -13,7 +13,7 @@ jq 'del(.claudeAiOauth.refreshToken)' ~/.claude/.credentials.json > "$home/.clau
 jq '.tokens.refresh_token = ""' ~/.codex/auth.json > "$home/.codex/auth.json" 2>/dev/null || true
 chmod 600 "$home"/.claude/.credentials.json "$home"/.codex/auth.json
 printf 'provider = "chatgpt:gpt-6.1-terra"\ncodex_bin = "%s"\ndecider = "local"\n' "$(command -v codex || echo codex)" > "$home/.config/freefall/config.toml"
-echo "auth required pam_exec.so quiet /usr/bin/sleep 3600" > "$home/pam"  # Else hyprlock tries again and again until it crashes.
+echo "${LAB_PAM:-auth required pam_exec.so quiet /usr/bin/sleep 3600}" > "$home/pam"  # Else hyprlock tries again and again until it crashes.
 mkdir -p "${LAB_OUT:=$lab/results}"
 claude=$(readlink -f "$(command -v claude || echo ~/.local/bin/claude)")
 render=$(ls /dev/dri/renderD* | head -n1)

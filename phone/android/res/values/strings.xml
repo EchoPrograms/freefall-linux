@@ -70,6 +70,20 @@
     <string name="page">Page %1$d of %2$d</string>
     <string name="speech_speed">Phone speech speed</string>
     <string name="speed_value">%1$.2f×</string>
+    <string name="web_app">Web app</string>
+    <string name="web_menu_running">(running)</string>
+    <plurals name="web_running">
+        <item quantity="one">Running, %1$d browser connected</item>
+        <item quantity="other">Running, %1$d browsers connected</item>
+    </plurals>
+    <string name="web_stopped">Stopped</string>
+    <string name="web_not_running">Starting, or not running</string>
+    <string name="web_start">Start</string>
+    <string name="web_port">Port</string>
+    <string name="web_port_hint">1024 to 65535</string>
+    <string name="web_change_port">Change port</string>
+    <string name="web_bad_port">Use a number from 1024 to 65535, not 47615.</string>
+    <string name="copy">Copy</string>
     <string name="tasks">Tasks</string>
     <string name="tasks_working">%1$d working</string>
     <string name="screen_on">Screen on</string>
