@@ -184,6 +184,8 @@ class HyprlandGate(WireGate):
             return replace(v, action="allow", reason="")  # It stays in the notepad.
         if cmd.verb == "house":
             return replace(v, action="allow", reason="")  # It only reads.
+        if cmd.verb == "plugin":
+            return replace(v, action="allow", reason="")  # It can only answer, and the user turned it on.
         if cmd.verb == "agent":
             return replace(v, action="allow", reason="")  # Its own tools screen what it does.
         if cmd.verb == "hook":

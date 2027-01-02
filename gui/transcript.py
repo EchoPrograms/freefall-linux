@@ -20,6 +20,7 @@ ABOUT = (
     "question), use all of it, also what came in several pieces, and never ask them to say it again.\n"
 )
 _BLOCK = re.compile(r"<conversation>\n(.*?)</conversation>", re.S)
+_STANDING = re.compile(r"<standing>\n(.*?)\n</standing>", re.S)
 
 
 class Transcript:
@@ -80,12 +81,21 @@ def marked(lines, most=None):
     return lines and f"{ABOUT}<conversation>\n{lines}</conversation>"
 
 
+def standing(text):
+    """For what seldom changes, like the memory: once() leaves it out while a model thread has it."""
+    return text and f"<standing>\n{text.strip()}\n</standing>"
+
+
 def once(text, known):
-    """A model thread remembers what it was sent: only what is new goes again. Returns the text, and the lines it knows then."""
+    """A model thread remembers what it was sent: only what is new goes again. Returns the text, and what it knows then.
+    Of a standing part only the version of the turn before counts, so a change or a change back is sent whole."""
+    lines, parts = known or ("", ())
+    now = _STANDING.findall(text)
+    text = _STANDING.sub(lambda m: f"({m[1].partition(chr(10))[0][:60]} … As you were told above, unchanged.)" if m[1] in parts else m[0], text)
     found = _BLOCK.search(text)
-    if not found:
-        return text, known
-    lines = found[1]
-    if known and lines.startswith(known):
-        text = text[:found.start(1)] + "(As you were told above" + (", and since then:)\n" + new if (new := lines[len(known):]) else ".)\n") + text[found.end(1):]
-    return text, lines
+    if found:
+        before, lines = lines, found[1]
+        if before and lines.startswith(before):
+            new = lines[len(before):]
+            text = text[:found.start(1)] + "(As you were told above" + (", and since then:)\n" + new if new else ".)\n") + text[found.end(1):]
+    return text, (lines, now)

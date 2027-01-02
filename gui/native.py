@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -27,6 +28,7 @@ import memory
 import agents
 import alexa
 import notepad
+import plugins
 from ahead import dictates, resumes, sends
 import picture
 import sketch
@@ -120,7 +122,7 @@ SAID = (
     'done only when the task itself is finished too. If it is neither a change nor an addition, it is only talk: finish the task without an answer to it. If that talk was probably for '
     'somebody else (another person, a call, themselves), your first line now is standby auto, then go on with the task as before.'
 )
-ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad", "hook"}  # Lines that seldom are a step of a task on the screen.
+ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad", "plugin", "hook"}  # Lines that seldom are a step of a task on the screen.
 GO_ON = (
     "Look at the screen first, it may have changed since. Go on from there, and never repeat a step that worked, above all nothing that sent, "
     "paid, deleted or made something. Where it failed, find another way."
@@ -154,7 +156,8 @@ DRIVE = [
     (
         "inspect X Y W H           (zoom into a region; you get it next turn)",
         "inspect X Y W H           (zoom into a region and get the full text of the window in front, also "
-        "what is scrolled out of view; you get both next turn)",
+        "what is scrolled out of view; you get both next turn)\n"
+        "copy X Y W H              (copies that part of the screenshot to the clipboard as a picture)",
     ),
     (
         "(the whole task is complete)",
@@ -189,6 +192,7 @@ DRIVE = [
     (
         "erase @id | clear                         (remove a named drawing, or all)\n",
         "erase @id | clear                         (remove a named drawing, or all)\n"
+        "                                          (box, circle, ellipse, arrow, step and label take @id to name them and color=red or color=#RRGGBB at the end)\n"
         "hide                                      (take your written text off the screen)\n",
     ),
     (
@@ -235,14 +239,14 @@ PLACES = (
 )
 if "--local" not in sys.argv:  # Too long for Qwen.
     assert _ANSWER in prompt.GUIDE_PROMPT and _KEEP + "\n" in prompt._PROMPTS[PLATFORM]
-    prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES)
+    prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES) + agents.ABOUT
     prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(_KEEP + "\n", _KEEP + "\n" + PLACES)
     _SHOWN = 'answer "..." is shown on screen and read aloud.'
     assert _SHOWN in prompt._PROMPTS[PLATFORM]
     prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(
         _SHOWN, _SHOWN + ' Asked about something that is on the screen ("what is this", "what does that mean"), give the box of that before the text, like answer 200 310 180 24 "...". In all other answers no numbers.'
     )
-    for place, more in (("Commands (coordinates are pixels", agents.SPLIT), ("\nHow to work:\n", agents.PROMPT)):
+    for place, more in (("Commands (coordinates are pixels", agents.SPLIT), ("\nHow to work:\n", agents.PROMPT + agents.ABOUT)):
         assert place in prompt._PROMPTS[PLATFORM], place
         prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(place, more + place, 1)
 
@@ -887,6 +891,8 @@ class Connection:
             return "Alexa", a["text"]
         if v == "pad":
             return "Notepad", a["name"]
+        if v == "plugin":
+            return a["id"].replace("-", " ").capitalize(), a["op"]
         if v == "house":
             return "Checking the house", ""
         if v == "do":
@@ -1087,7 +1093,7 @@ class Connection:
                 self.last = v
                 return {}
             await self.aim(cmd, f)
-            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad", "hook"):
+            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad", "plugin", "hook"):
                 self.last = v
                 await self.extra(cmd, f)
                 return {}
@@ -1129,6 +1135,14 @@ class Connection:
                 if not self.alexa:
                     raise RuntimeError("Alexa is not set up.")
                 told, ok = alexa.listed(await self.alexa.devices()), True
+            elif cmd.verb == "plugin":
+                told, page = await agents.plugin(a)
+                ok = True
+                if page and self.phone:
+                    told += "\n" + await self.show(page)
+                elif page:
+                    subprocess.Popen(["xdg-open", page], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    told += "\nIts page opens in the browser on the screen."
             elif cmd.verb == "run":
                 line, why = getattr(self.session, "sent_back", ("", ""))
                 self.session.sent_back = "", ""
@@ -1413,9 +1427,10 @@ class Connection:
             s.talk = "\n\n".join(filter(None, (talk, "" if self.screen.local or r.get("overheard") else standby.offered(self.around))))
             self.update_drawings(r.get("drawings", []))
             s.progress = r.get("progress", "")
-            s.agents = "" if self.screen.local else agents.told(r) + f"\nYour fast mode is {'on' if r.get('fast') else 'off'}." * (
-                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + abilities.told() + alexa.told(self.alexa.known if self.alexa else ())
-            s.kept = "" if self.screen.local else memory.told()
+            s.agents = "" if self.screen.local else transcript.standing(agents.told(r)) + f"\nYour fast mode is {'on' if r.get('fast') else 'off'}." * (
+                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + "\n" + transcript.standing(
+                abilities.told() + plugins.told() + alexa.told(self.alexa.known if self.alexa else ()))
+            s.kept = "" if self.screen.local else transcript.standing(memory.told())
             self.update_pad(r.get("pad", ""))
             s.overheard = standby.marked(r.get("overheard", ""))
             s.event = self.event

@@ -3,6 +3,7 @@ package app.freefall.phone;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -27,9 +28,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Everything that outlives an activity: the connection, the conversation, the stage.
  * All fields belong to the main thread.
  */
-final class Session implements Link.Listener {
+final class Session implements Link.Listener, Local.Host, Voice.Listener {
     static final class Item {
-        static final int USER = 0, ANSWER = 1, ERROR = 2, FILE = 3, SNAPSHOT = 4, SENT = 5;
+        static final int USER = 0, ANSWER = 1, ERROR = 2, FILE = 3, SNAPSHOT = 4, SENT = 5, NOTE = 6;
         final int type;
         String text = "", mime = "";
         boolean done;
@@ -139,6 +140,315 @@ final class Session implements Link.Listener {
         received = new File(context.getCacheDir(), "rx");
         delete(received);
         sound = new Sound(context, () -> main.post(this::changed));
+        store = new Store(new File(context.getFilesDir(), "local.json").getPath());
+        SharedPreferences login = context.getSharedPreferences("codex", Context.MODE_PRIVATE); // private, not backed up
+        codex = new Codex(login.getString("login", null), v -> login.edit().putString("login", v).apply(),
+                "https://auth.openai.com", "https://chatgpt.com/backend-api/codex", version());
+        local = new Local(store, codex, this::home, main::post, this);
+        voice = new Voice(context, this);
+    }
+
+    private String version() {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "1";
+        }
+    }
+
+    // ---- without a laptop ----
+
+    final Store store;
+    final Codex codex;
+    final Local local;
+    final Voice voice;
+    private Codex.SignIn signing;
+    private boolean forSignIn; // the background service runs only for the sign-in
+    private Item localHeard, localAnswer;
+    private static final String LOCAL_ASK = "local";
+    private boolean asked; // for the bar, in this connection
+    private boolean barTold; // the bar is there and said so: kept, keep and later may go
+    private final List<String> echoes = new ArrayList<>(); // requests whose heard is not shown again
+    private long ackAt; // of the last acknowledgement, or of the hand over
+    private boolean delivering, acked;
+    private Alexa alexaNow;
+    private String alexaLogin;
+
+    boolean local() { return !connected && !pairing && (paired() || prefs.getBoolean("local", false)); }
+
+    /** From the setup screen, and back to it to connect a laptop. */
+    void chooseLocal(boolean on) {
+        if (on) drop(false);
+        else {
+            voice.stop();
+            halt();
+        }
+        notice = "";
+        pairing = denied = codeSent = false;
+        prefs.edit().putBoolean("local", on).apply();
+        changed();
+    }
+
+    boolean signing() { return signing != null; }
+
+    void signIn() {
+        if (signing != null) return;
+        Codex.SignIn s = signing = codex.new SignIn();
+        changed(); // the service starts: Android freezes an app in the background
+        new Thread(() -> {
+            String failed = null;
+            try {
+                String address = s.listen();
+                main.post(() -> {
+                    if (signing == s) browse(address);
+                });
+                s.await();
+            } catch (IOException e) {
+                failed = e.getMessage();
+            }
+            String why = failed;
+            main.post(() -> {
+                if (signing != s) return; // cancelled
+                endSignIn();
+                if (why != null) error(why);
+            });
+        }, "sign-in").start();
+    }
+
+    private void browse(String address) {
+        try {
+            context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            cancelSignIn();
+            error(context.getString(R.string.no_browser));
+        }
+    }
+
+    void cancelSignIn() {
+        if (signing == null) return;
+        signing.cancel();
+        endSignIn();
+    }
+
+    private void endSignIn() {
+        signing = null;
+        if (forSignIn && !connected && Background.running != null) {
+            Background.running.end();
+            if (!visible()) main.postDelayed(idle, 30000);
+        }
+        forSignIn = false;
+        changed();
+    }
+
+    void signOut() {
+        cancelSignIn();
+        voice.stop();
+        voice.hush();
+        local.clear();
+        codex.signOut();
+        changed();
+    }
+
+    private Local.Home home() {
+        SharedPreferences saved = context.getSharedPreferences("alexa", Context.MODE_PRIVATE);
+        String login = saved.getString("login", null);
+        if (alexaNow == null || !Objects.equals(login, alexaLogin)) {
+            alexaLogin = login;
+            // a request still under way must not write the login back after a sign-out
+            alexaNow = new Alexa(login, v -> {
+                if (saved.contains("login")) saved.edit().putString("login", v).apply();
+            });
+        }
+        Alexa alexa = alexaNow;
+        return new Local.Home() {
+            @Override public boolean ready() { return alexa.ready(); }
+            @Override public boolean allowed(String order) { return Alexa.allowed(order); }
+            @Override public boolean harmless(String order) { return Alexa.harmless(order); }
+            @Override public void send(String order) throws IOException { alexa.send(order); }
+            @Override public List<Local.Device> devices() throws IOException {
+                List<Local.Device> out = new ArrayList<>();
+                for (Alexa.Device d : alexa.devices()) out.add(new Local.Device(d.name(), d.kind(), d.state(), d.switchable()));
+                return out;
+            }
+            @Override public String echo() {
+                String name = alexa.echoName();
+                return name == null ? "" : name;
+            }
+        };
+    }
+
+    private void localSay(String text, List<Picture> pictures) {
+        voice.hush();
+        showSaid(text, pictures);
+        List<String> data = new ArrayList<>();
+        for (Picture p : pictures) data.add("data:image/jpeg;base64," + Base64.getEncoder().encodeToString(p.data));
+        local.say(text, data);
+    }
+
+    @Override public void answer(String text, boolean done) {
+        if (localAnswer == null) localAnswer = add(Item.ANSWER);
+        // a long answer is cut on the screen only
+        localAnswer.text = cut(text.replaceAll("\\[([^\\]]*)\\]\\(https?://[^)\\s]*\\)", "$1"), 100000); // a source: its site is enough
+        localAnswer.done = done;
+        localAnswer.version++;
+        lastAnswer = localAnswer.text;
+        if (soundOn() && !connected) voice.answer(text, done, speechSpeed());
+        if (done) localAnswer = null;
+        changed();
+    }
+
+    @Override public void problem(String sentence) { error(sentence); }
+
+    @Override public void ask(String question) {
+        if (question != null) {
+            askId = LOCAL_ASK;
+            askText = question;
+            answered = false;
+            if (soundOn() && !connected) voice.say(question, speechSpeed());
+        } else if (LOCAL_ASK.equals(askId)) askId = null;
+        changed();
+    }
+
+    boolean localAsks() { return LOCAL_ASK.equals(askId); }
+
+    @Override public void working() {
+        if (!local.busy() && localAnswer != null) { // stopped in the middle
+            localAnswer.done = true;
+            localAnswer.version++;
+            localAnswer = null;
+        }
+        if (!local.busy()) sync(); // what the turn made while the laptop came
+        changed();
+    }
+
+    @Override public void stored() {
+        plan();
+        changed();
+    }
+
+    @Override public void heard(String text, boolean done) {
+        if (connected) return;
+        if (text.isEmpty()) {
+            if (done && localHeard != null) {
+                items.remove(localHeard);
+                localHeard = null;
+                changed();
+            }
+            return;
+        }
+        if (localHeard == null) {
+            localHeard = add(Item.USER);
+        }
+        localHeard.text = text;
+        localHeard.done = done;
+        localHeard.version++;
+        if (done) {
+            localHeard = null;
+            lastHeard = text;
+            voice.hush();
+            local.say(text, List.of());
+        }
+        changed();
+    }
+
+    @Override public void failed(String sentence) { error(sentence); }
+
+    @Override public void voiceChanged() { changed(); }
+
+    /** The menu's removals. The sentence why not, or null. */
+    String remove(Runnable what) {
+        try {
+            what.run();
+        } catch (Store.Refused e) {
+            return e.getMessage();
+        }
+        stored();
+        return null;
+    }
+
+    void plan() {
+        boolean wanted = token() != null && prefs.getBoolean("wanted", false) && store.waiting();
+        // cancelling a running job would cut off what the laptop still does
+        if (wanted || !delivering) Deliver.plan(context, wanted);
+    }
+
+    /** Everything that waits goes to the bar. Sent again after a lost connection: it changes nothing twice. */
+    private void sync() {
+        if (!barTold || !connected || local.busy() || !store.waiting()) return;
+        try {
+            store.markSent(); // saved first: the laptop may have it, whatever happens next
+        } catch (Store.Refused e) {
+            error(e.getMessage());
+            return;
+        }
+        ackAt = SystemClock.elapsedRealtime();
+        for (Store.Change c : store.changes)
+            send(c.memory ? Json.of("op", "keep", "id", c.id, "memory", true, "was", c.was, "text", c.text)
+                    : Json.of("op", "keep", "id", c.id, "note", c.name, "was", c.was, "text", c.text));
+        if (store.queue.isEmpty()) return;
+        List<Object> all = new ArrayList<>();
+        for (Store.Request r : store.queue) {
+            all.add(Json.of("id", r.id, "text", r.text));
+            if (!echoes.contains(r.text)) echoes.add(r.text);
+        }
+        send(Json.of("op", "later", "stay", !visible(), "items", all));
+    }
+
+    private void fromStore(String ev, Map<String, Object> m) {
+        try {
+            if (ev.equals("kept")) {
+                List<Store.Note> notes = new ArrayList<>();
+                for (Map<String, Object> o : objects(m.get("notes"), 1000)) notes.add(new Store.Note(Json.str(o, "name"), Json.str(o, "text")));
+                List<String> memories = new ArrayList<>();
+                if (m.get("memories") instanceof List<?> all)
+                    for (Object o : all) if (o instanceof String s) memories.add(s);
+                store.kept(notes, memories);
+                return;
+            }
+            ackAt = SystemClock.elapsedRealtime();
+            acked = true;
+            if (ev.equals("keeps")) {
+                String why = store.ack(Json.str(m, "id"), cut(Json.str(m, "error"), 500));
+                if (why != null) error(why);
+            } else {
+                String text = store.laterDone(Json.str(m, "id"));
+                if (text != null) {
+                    Item i = add(Item.NOTE);
+                    i.text = context.getString(R.string.sent_to_laptop, text);
+                    i.done = true;
+                }
+            }
+            plan();
+        } catch (Store.Refused e) {
+            error(e.getMessage());
+        }
+    }
+
+    // ---- delivery with the app closed, see Deliver ----
+
+    boolean deliver() {
+        plan();
+        if (visible() || Background.running != null || !paired() || !store.waiting()) return false;
+        main.removeCallbacks(idle);
+        delivering = true;
+        acked = false;
+        ackAt = SystemClock.elapsedRealtime();
+        if (link == null) connect();
+        return link != null;
+    }
+
+    /** False: done, or not worth waiting. */
+    boolean delivering(boolean late) {
+        if (visible() || Background.running != null || link == null) return false;
+        if (!connected) return !late;
+        long quiet = SystemClock.elapsedRealtime() - ackAt;
+        // without any answer it may be an older laptop
+        return busy || local.busy() || quiet < (acked ? 10000 : 30000);
+    }
+
+    void delivered() {
+        delivering = false;
+        if (!visible() && Background.running == null) drop(true);
     }
 
     private static void delete(File f) {
@@ -154,14 +464,17 @@ final class Session implements Link.Listener {
     }
 
     private void background(boolean alert) {
-        if (connected && visible() && Background.running == null) Background.start(context);
+        if ((connected || signing != null) && visible() && Background.running == null) {
+            forSignIn = !connected;
+            Background.start(context);
+        }
         if (Background.running != null) Background.running.update(alert);
     }
 
     boolean visible() { return started > 0; }
-    boolean alive() { return link != null; }
-    boolean hears() { return openHeard != null; }
-    boolean halts() { return busy || sound.speaking; }
+    boolean alive() { return link != null || signing != null; }
+    boolean hears() { return openHeard != null || localHeard != null; }
+    boolean halts() { return busy || sound.speaking || local.busy() || voice.speaking(); }
 
     String host() { return prefs.getString("host", ""); }
     private String token() { return prefs.getString("token", null); }
@@ -183,6 +496,7 @@ final class Session implements Link.Listener {
     void started() {
         main.removeCallbacks(idle);
         if (started++ > 0) return;
+        plan(); // a forced stop of the app has removed the job
         if (link == null && paired()) connect();
         else {
             if (connected) front();
@@ -195,6 +509,7 @@ final class Session implements Link.Listener {
         if (--started > 0 || changingConfiguration) return;
         if (liveOn) send(Json.of("op", "live", "on", false));
         live = null; // it would be an old one on the way back
+        voice.stop(); // the phone only listens while it is in sight
         if (Background.running == null) {
             micOff();
             main.postDelayed(idle, 30000);
@@ -203,6 +518,7 @@ final class Session implements Link.Listener {
     }
 
     private final Runnable idle = () -> {
+        if (delivering) return;
         drop(false);
         micLost = false;
         changed();
@@ -216,7 +532,8 @@ final class Session implements Link.Listener {
         address = address.trim();
         if (address.isEmpty()) return;
         if (!address.equals(host())) prefs.edit().remove("token").apply();
-        prefs.edit().putString("host", address).putBoolean("wanted", true).apply();
+        prefs.edit().putString("host", address).putBoolean("wanted", true).putBoolean("local", false).apply();
+        voice.stop();
         drop(true);
         micLost = pairing = denied = codeSent = false;
         connect();
@@ -455,6 +772,8 @@ final class Session implements Link.Listener {
         micLost |= sound.recording();
         micOff();
         sound.hush();
+        barTold = store.online = false;
+        echoes.clear();
         connected = busy = barMic = standby = atLaptop = false;
         barUp = true;
         working = tasks = 0;
@@ -462,7 +781,7 @@ final class Session implements Link.Listener {
         override = false;
         web = null;
         noPad();
-        askId = null;
+        if (!localAsks()) askId = null;
         openHeard = openAnswer = null;
         status = line = "";
         back = ink = live = null;
@@ -473,6 +792,8 @@ final class Session implements Link.Listener {
     void halt() {
         send(Json.of("op", "stop"));
         sound.hush();
+        voice.hush();
+        local.stop();
     }
 
     /** The user leaves on purpose. */
@@ -481,8 +802,16 @@ final class Session implements Link.Listener {
         liveOn = micLost = false;
         pairing = denied = codeSent = false;
         notice = "";
-        prefs.edit().putBoolean("wanted", false).apply();
+        prefs.edit().putBoolean("wanted", false).putBoolean("local", false).apply();
+        voice.stop();
+        voice.hush();
         if (forgetLaptop) {
+            local.clear();
+            try {
+                store.forgetLaptop();
+            } catch (Store.Refused e) {
+                toast(e.getMessage());
+            }
             prefs.edit().remove("token").remove("host").apply();
             Keys.delete();
             items.clear();
@@ -491,6 +820,7 @@ final class Session implements Link.Listener {
             taskDrafts.clear();
             sent.clear();
         }
+        plan();
         changed();
     }
 
@@ -573,8 +903,15 @@ final class Session implements Link.Listener {
 
     /** The main screen's message. False, and everything stays where it is, while it cannot go. */
     boolean say(Draft d) {
-        if (!ready(d)) return false;
-        say(d.text.trim(), List.copyOf(d.pictures));
+        if (local()) {
+            if (d.loading > 0 || d.text.isBlank() && d.pictures.isEmpty()) return false;
+            if (!codex.signedIn()) {
+                signIn(); // the text stays
+                return false;
+            }
+            localSay(d.text.trim(), List.copyOf(d.pictures));
+        } else if (!ready(d)) return false;
+        else say(d.text.trim(), List.copyOf(d.pictures));
         d.text = "";
         d.pictures.clear();
         changed();
@@ -605,6 +942,12 @@ final class Session implements Link.Listener {
             m.put("pictures", pictures.size());
         }
         send(m);
+        showSaid(text, pictures);
+        if (!text.isEmpty()) typed = text;
+        openHeard = spoken = null;
+    }
+
+    private void showSaid(String text, List<Picture> pictures) {
         for (Picture p : pictures) {
             Item i = add(Item.SENT);
             i.text = p.file.getName();
@@ -615,16 +958,19 @@ final class Session implements Link.Listener {
         }
         if (!text.isEmpty()) {
             Item i = add(Item.USER);
-            i.text = typed = text;
+            i.text = text;
             i.done = true;
             lastHeard = text;
             lastAnswer = lastError = "";
         }
-        openHeard = spoken = null;
     }
 
     void answer(boolean yes) {
         if (askId == null) return;
+        if (localAsks()) {
+            local.answer(yes);
+            return;
+        }
         send(Json.of("op", "answer", "id", askId, "yes", yes));
         answered = true;
         changed();
@@ -632,7 +978,10 @@ final class Session implements Link.Listener {
 
     void setSound(boolean on) {
         prefs.edit().putBoolean("sound", on).apply();
-        if (!on) sound.hush();
+        if (!on) {
+            sound.hush();
+            voice.hush();
+        }
         sendSound();
         changed();
     }
@@ -661,6 +1010,9 @@ final class Session implements Link.Listener {
 
     void newConversation() {
         send(Json.of("op", "clear"));
+        voice.hush();
+        local.clear();
+        localHeard = localAnswer = null;
         items.clear();
         openHeard = openAnswer = spoken = null;
         lastHeard = lastAnswer = lastError = "";
@@ -694,7 +1046,7 @@ final class Session implements Link.Listener {
     }
 
     @Override public void audio(Link from, byte[] pcm) {
-        if (from == link) sound.play(pcm);
+        if (from == link && !(delivering && started == 0)) sound.play(pcm);
     }
 
     @Override public void file(Link from, Map<String, Object> header, byte[] data) {
@@ -783,18 +1135,24 @@ final class Session implements Link.Listener {
             case "welcome": {
                 String token = Json.str(m, "token");
                 if (!token.isEmpty()) prefs.edit().putString("token", token).apply();
-                prefs.edit().putBoolean("wanted", true).apply(); // a denied code cleared it
+                prefs.edit().putBoolean("wanted", true).putBoolean("local", false).apply(); // a denied code cleared it
+                // the laptop is here: it listens and reads now
+                voice.stop();
+                voice.hush();
+                forSignIn = false;
                 link.retry = token() != null;
                 connected = true;
                 pairing = denied = codeSent = false;
                 notice = "";
                 locked = Json.bool(m, "locked");
                 challenge = Json.str(m, "challenge");
+                asked = false;
                 if (visible()) front(); // not when only the background service reconnects
                 sendSound();
                 askLive();
                 askAgain();
                 if (Background.running != null) main.removeCallbacks(idle);
+                plan();
                 break;
             }
             case "pair":
@@ -831,13 +1189,18 @@ final class Session implements Link.Listener {
                 return;
             case "bar":
                 barUp = Json.bool(m, "up");
+                barTold = store.online = barUp;
                 if (!barUp) {
+                    if (!asked && store.waiting()) { // a browser may have it. Once, or the two would take it from each other
+                        asked = true;
+                        front();
+                    }
                     noUsage();
                     noModels();
                     micLost |= sound.recording();
                     micOff();
                     busy = barMic = standby = false;
-                    askId = null;
+                    if (!localAsks()) askId = null;
                     openHeard = openAnswer = null;
                     status = line = "";
                     working = tasks = 0;
@@ -849,6 +1212,8 @@ final class Session implements Link.Listener {
                 } else {
                     sendSound();
                     askAgain();
+                    send(Json.of("op", "kept", "on", true));
+                    sync();
                 }
                 break;
             case "state": {
@@ -897,6 +1262,7 @@ final class Session implements Link.Listener {
             case "heard": {
                 String text = cut(Json.str(m, "text"), 20000);
                 boolean fin = Json.bool(m, "final");
+                if (fin && openHeard == null && echoes.remove(text)) return; // a queued request, shown as sent
                 if (fin && openHeard == null && text.equals(typed)) {
                     typed = null; // the echo of what was typed
                     return;
@@ -931,6 +1297,7 @@ final class Session implements Link.Listener {
                 break;
             }
             case "ask":
+                if (localAsks()) local.answer(false); // one question at a time
                 askId = Json.str(m, "id");
                 askText = cut(Json.str(m, "text"), 2000);
                 message(askText);
@@ -984,6 +1351,11 @@ final class Session implements Link.Listener {
                 notes = told;
                 break;
             }
+            case "kept":
+            case "keeps":
+            case "later":
+                fromStore(ev, m);
+                break;
             case "notepad":
                 if (!Json.bool(m, "on")) notesClosed++;
                 else if (visible()) context.startActivity(new Intent(context, NotesActivity.class)

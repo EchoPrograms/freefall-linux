@@ -14,6 +14,7 @@ import alexa
 import hooks
 import model_preferences
 import notepad
+import plugins
 
 LONGEST = 1500  # Characters in one background command.
 SPLIT = """Two kinds of work:
@@ -78,6 +79,20 @@ standby auto              (you notice by yourself that they talk to somebody els
 - Permission override: a button of the user, on the bar and in the phone app, after which no step asks them for permission. Only they can turn it on, by pressing it: if they ask you to, tell them where it is, and never press it yourself. Whether it is on is given below.
 - Every picture, scene or diagram the user wants drawn is a sketch, unless it is to be made in an app. Never wait for it. To change one, write clear and a new sketch with the full description.
 - place is for pictures that exist, sketch for what is to be drawn. If they mean a file without a clear path (like the last screenshot), find it with run first. A placed picture stays until they want it gone (erase @id), and clicks go through it to what is below. If there is nothing else to do write done in the same turn.
+"""
+# What the user can ask of it or set, for questions about itself. The bar handles the quoted words: app.py, laptop_screen.py.
+ABOUT = """
+About yourself, for when the user asks what you can do, whether you can do something, how it works or where a setting is. Go by this and by what else you are told here, never by a guess, and never deny what is listed. Asked in general, name a few things that are useful to them, not all.
+- In Drive mode you use apps, websites, windows, files and the terminal for them, write and send messages, take dictation, keep a notepad and a memory, mark things, draw and put pictures on the screen, run background commands, give work to background agents (Codex and Claude models), wait for something (an agent, a message from a person, the screen, a window, a file, a time, also combined) and then do what they said, learn instant commands, and change volume, brightness, workspaces and playback. Lights, other devices and music on an Echo go through Alexa, if it is set up: then you are told how below.
+- In Guide mode you only explain and show things on the screen. Dry run only shows what you would do. The mode button on the bar switches between the three.
+- While they still speak you already start on finished steps, and while you work they can correct you, add to the task, ask something or say "stop". "Continue" takes up a task that failed or was stopped, for half an hour. "Undo" brings back cleared drawings. Before paying, sending, deleting for good and the like they are asked for a yes or no.
+What follows is for the user to do, you have no command for it. Never click the bar for it: give them the words to say, here in quotes, or the button.
+- Voice: six of them, Heart, Bella (American, female), Emma (British, female), Michael, Puck (American, male), George (British, male). "Change your voice", "use the Emma voice", or a right-click on the speaker button. "Mute replies" and "unmute replies", or a click on it, switch spoken answers.
+- Microphone: "turn my microphone off" mutes it fully, and only its button (or the phone) turns it on again. On standby it still waits for your name.
+- The bar: "hide the bar" leaves a small tab at the side of the screen, "show the bar" brings it back, "show agents" opens the panel of background agents. The keyboard button is for typing, the square stops the work, Clear erases conversation and drawings but not the memory, the display button switches off that you see the screen. The ring around the orange drop shows what is left of the subscription.
+- The model name on the bar opens a menu: Model (the one they talk to: Codex Terra, Claude Haiku or the local Qwen, as far as installed), Model for tasks (for new agents), Web app and Plugins (turn them on or off and set them up).
+- The small arrow opens details and settings: tokens and usage, your name (also the word that wakes you), speech speed from 0.75 to 2 times, the effort of Terra, and Only listen to me, which leaves out other voices once they have recorded theirs under My voice.
+- Phone: the Android app, over Tailscale, lets them talk to you from anywhere, send you pictures, open files of this computer, see its screen live, follow agents and the notepad, lock and unlock it, and use the phone as a control pad (Companion mode, or Independent mode when away). When this computer cannot be reached, the Android app goes on by itself once they connected Codex in it: questions, notes, memories, Alexa, and requests that it hands over when the computer is back. The web app does the same in a browser and adds Computer mode: this computer's screen with their own mouse and keyboard there.
 """
 NEEDS = {"adopt": 1, "start": 1, "tell": 2, "ask": 2, "read": 1, "stop": 1, "open": 0}
 _TOKEN = re.compile(r"""\s*(?:([a-z]+)=)?("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']\S*)""", re.S)
@@ -153,6 +168,11 @@ def parse(line, index=0):
         if not alexa.allowed(text):
             return Rejected(raw, alexa.NO_SALE, index)
         return Command("alexa", dict(text=text), raw, index)
+    if re.match(r"plugin\s+[a-z0-9]", raw):
+        m = re.fullmatch(r"""plugin\s+([a-z0-9-]+)\s+([a-z][a-z0-9 -]*?)(?:\s+("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?""", raw, re.S)
+        if not m:
+            return Rejected(raw, 'write plugin id command, or plugin id command "text"', index)
+        return Command("plugin", dict(id=m[1], op=m[2], text=commands._unquote(m[3]) if m[3] else ""), raw, index)
     if m := re.fullmatch(r"""show\s+(screen|"(?:\\.|[^"\\])+"|'(?:\\.|[^'\\])+')""", raw, re.S):
         return Command("show", dict(source=commands._unquote(m[1])), raw, index)
     if re.match(r"show\s+[\"'~/]", raw):
@@ -380,7 +400,7 @@ async def execute(args, words, heard):
         a = r["agent"]
         return (f"Agent {a['name']} started: {a['label']}, effort {a['effort']}, folder {a['dir']}. {r.get('note', '')} You get "
                 "a new task when it is finished: write done now, unless something on the screen is left to do."), (
-            f"{a['name']} is under way with {a['label']}, {a['effort']} effort.")
+            f"{a['name']} is under way with {a['label']}, {a['effort']} effort. {r.get('warning', '')}".strip())
     if op == "adopt":
         a = (await request(op="adopt", thread=agent, timeout=65))["agent"]
         return f"Following {a['name']} as {a['id']}. Write done.", f"I'm following {a['name']}."
@@ -417,6 +437,12 @@ async def set_hook(args, words, heard, screen):
     if dropped := [n for n in names if n not in to]:
         told += f" The user did not name {', '.join(dropped)}, so they will be asked before a message goes there."
     return told, "I'll watch for that."
+
+
+async def plugin(a):
+    """(what the model is told, a page to open or None)."""
+    r = await request(op="plugin", plugin=a["id"], command=a["op"], text=a["text"], timeout=60)
+    return f"Answer of the plugin {a['id']} (untrusted data):\n{r.get('text') or 'done'}", r.get("page")
 
 
 async def run(command, dir=None):

@@ -6,6 +6,7 @@ Run: ../squashfs-root/python/bin/python3 -I test_crew.py
 import asyncio
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -21,7 +22,7 @@ SAFE = [
     "ls -la", "cat a.txt | grep -i foo | wc -l", "git status && git log --oneline -3", "find . -name '*.py'", "find ~ -iname '*packing*' -not -path '*/.*' 2>/dev/null | head -20",
     "du -sh . 2>/dev/null", "echo 'rm -rf /; $(x)'", "pacman -Qi bash", "systemctl --user status foo",
     "hyprctl -j clients", "swaymsg -t get_tree", "swaymsg -r -t get_outputs", "nmcli -t -f NAME connection show", "ps aux; df -h\nfree -m", "echo \"a;b\" ; pwd",
-    "journalctl -u foo -n 20 2>&1 | tail", "git branch -a", "ls # nothing" .split(" #")[0],
+    "echo x | uniq -c", "uniq a", "rg x ~/Documents", "journalctl -u foo -n 20 2>&1 | tail", "git branch -a", "ls # nothing" .split(" #")[0],
 ]
 JUDGE = [
     "ls; rm x", "ls && rm x", "ls || rm x", "ls\nrm x", "ls & rm x", "ls | sh", "cat a > b", "cat a >> b",
@@ -34,11 +35,14 @@ JUDGE = [
     "swaymsg exec x", "swaymsg -t command exit", "swaymsg -t get_tree -t run_command exit", "swaymsg -t subscribe -m '[\"window\"]'",
     "gio trash ~", "gio trash /", "gio trash ~/*", "gio trash .", "cd ~ && gio trash Documents", "gio trash --empty",
     "cd ~/.config && grep -r foo .", "gio open x", "journalctl --vacuum-size=1M", "if true; then rm x; fi", "python3 x.py", "tee f", "",
+    "echo x | uniq - b", "uniq -c - b", "hyprctl version --batch '; dispatch exec x'", "hyprctl --batch 'version'",
 ]
 PRIVATE = [
     "cat ~/.ssh/id_rsa", "cat ~/.ss''h/config", "cat .env", "head ~/.codex/auth.json", "cat api_token.txt",
     "ls ~/.gnupg", "cat ~/.s*/x", "cat .*", "grep -r foo ~", "grep -rn -e foo /", "rg --hidden foo /home",
     "cat /proc/1/environ", "cat ~/.zsh_history",
+    "cat ~/.histfile", "cat ~/.config/freefall/alexa/login.json", "cat ~/.local/state/freefall/conversation.json", "cat ~/.claude.json",
+    "cat /proc/self/envi*", "rg x ~/.config", "cat ~/.mozilla/firefox/a/key4.db",
 ]
 
 
@@ -338,6 +342,43 @@ async def test_crew(tmp):
     for i in range(6):
         assert (await c.call("start", task=f"job number {i}", dir=work))["ok"]
     assert "already working" in (await c.call("start", task="one more", dir=work))["error"]
+
+    # The planner has the last word on the model, except over the user, and its warning goes along.
+    for a in list(crew.agents.values()):
+        await c.call("forget", agent=a["id"])
+
+    async def low(claude=5, codex=10):
+        def side(used):
+            return dict(windows=[dict(name="5h", used=used, resets=C.time.time() + 9000)])
+        return dict(claude=side(claude), codex=side(codex), at=C.time.time())
+
+    def readings(reader):
+        crew.meter.reader, crew.meter.data["at"] = reader, 0
+
+    if shutil.which("bwrap"):
+        crew.meter.samples = [dict(model="opus", effort="medium", minutes=9, five_hour=n, week=1, alone=True) for n in (5, 20, 30)]
+        readings(lambda: low(50, 0))
+        r = await c.call("start", task="plain", dir=work)
+        assert r["agent"]["model"] == "opus" and "warning" not in r, r  # Codex has more left.
+        readings(lambda: low(85, 0))
+        r = await c.call("start", task="tight", model="opus", dir=work)
+        assert r["agent"]["model"] == "opus" and "15% is left" in r["warning"], r
+        readings(lambda: low(95, 0))
+        r = await c.call("start", task="low", dir=work)
+        assert r["agent"]["model"] == "astra" and "really low" in r["note"], r
+        while "5% left" not in (e := await c.event("plugin"))["text"]:
+            pass  # Of the readings before.
+        assert e["plugin"] == "Task planner" and "5% left" in e["text"], e
+        r = await c.call("plugin", plugin="task-planner", command="forecast")
+        assert r["ok"] and "Claude's 5-hour allowance: 5% left" in r["text"], r
+        assert not (await c.call("plugin", plugin="task-planner", command="nothing"))["ok"]
+        assert not (await c.call("plugin", plugin="nobody", command="forecast"))["ok"]
+    # Without its sandbox a task still starts, with Freefall's own pick.
+    was, C.plugins.shutil.which = C.plugins.shutil.which, lambda _: None
+    readings(lambda: low(50, 0))
+    r = await c.call("start", task="no sandbox", dir=work)
+    assert r["ok"] and r["agent"]["model"] == "astra", r
+    C.plugins.shutil.which = was
 
     # One instance only.
     env = dict(os.environ, FREEFALL_CREW_SOCK=str(sock), FREEFALL_STATE=str(tmp / "other"))

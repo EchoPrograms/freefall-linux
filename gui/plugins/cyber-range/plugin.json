@@ -1,0 +1,78 @@
+{
+ "name": "Cyber range",
+ "about": "Lab machines and exercises in your cyber range, with expected alerts kept quiet during a lab.",
+ "hooks": [
+  "tick"
+ ],
+ "every": 5,
+ "commands": {
+  "status": "use for a general question on how the cyber range or its projects are doing",
+  "start": "use when a lab or exercise begins. Text: any name, project numbers and hours in digits, e.g. 'red team, project 240 for 3 hours'; empty = all",
+  "stop": "use when a lab or exercise ends. Text: its project number or name, empty if only one runs",
+  "machines": "use for lab machines, their state, address or Terraform drift. Text: a project number or empty",
+  "alerts": "use when asked about cyber range alerts, also those a lab keeps quiet",
+  "exercises": "use when asked about running or earlier labs",
+  "dashboard": "use when asked to show or open the cyber range dashboard"
+ },
+ "buttons": [
+  {
+   "label": "Cyber range",
+   "command": "dashboard"
+  },
+  {
+   "label": "Start lab",
+   "command": "start"
+  },
+  {
+   "label": "End lab",
+   "command": "stop"
+  }
+ ],
+ "settings": {
+  "netbox": {
+   "label": "NetBox address, starting with https://",
+   "default": ""
+  },
+  "speak": {
+   "label": "Say new alerts aloud",
+   "default": true
+  },
+  "hours": {
+   "label": "Hours a lab lasts when none are given",
+   "default": 4
+  }
+ },
+ "secrets": {
+  "token": "NetBox API token, read only"
+ },
+ "fetch": {
+  "vms": {
+   "url": "{netbox}/api/virtualization/virtual-machines/?limit=1000&exclude=config_context",
+   "secret": "token"
+  },
+  "devices": {
+   "url": "{netbox}/api/dcim/devices/?limit=1000&exclude=config_context",
+   "secret": "token"
+  },
+  "services": {
+   "url": "{netbox}/api/ipam/services/?limit=1000",
+   "secret": "token"
+  },
+  "addresses": {
+   "url": "{netbox}/api/ipam/ip-addresses/?limit=1000",
+   "secret": "token"
+  },
+  "clusters": {
+   "url": "{netbox}/api/virtualization/clusters/?limit=1000",
+   "secret": "token"
+  },
+  "jobs": {
+   "url": "{netbox}/api/core/jobs/?status=completed&ordering=-completed&limit=200&fields=id,object_type,object_id,status,completed",
+   "secret": "token"
+  },
+  "scripts": {
+   "url": "{netbox}/api/extras/scripts/?limit=100",
+   "secret": "token"
+  }
+ }
+}

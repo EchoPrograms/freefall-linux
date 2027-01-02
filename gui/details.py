@@ -181,6 +181,9 @@ class Details(Gtk.Box):
         self.settings.add(self.voice_bar)
         self.voice_result, self.voice_mic = "", None  # What the last recording came to.
         self.add(self.settings)
+        self.buttons = Gtk.FlowBox(  # Of plugins.
+            selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, column_spacing=6, row_spacing=4)
+        self.add(self.buttons)
         self.usage = vbox(3, "usage")
         self.add(self.usage)
         self.note = text_label("meta")
@@ -194,6 +197,7 @@ class Details(Gtk.Box):
         self.voice_note.hide()
         self.voice_bar.hide()
         self.forget.hide()
+        self.buttons.hide()
         self.hide()
         self.set_no_show_all(True)
 

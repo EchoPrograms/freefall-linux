@@ -11,7 +11,7 @@ export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-$(mktemp -d)}
 
 cd "$HOME/.local/opt/freefall/gui"
 failed=()
-for name in start abilities alexa memory agents crew t3 gate recovery open claude_cli ahead dictate spend textmark picture name named standby compositor windows answer_place continue notepad transcript hooks; do
+for name in start abilities alexa memory agents crew t3 gate recovery open claude_cli ahead dictate spend textmark picture name named standby compositor windows answer_place continue notepad transcript plugins homelab cyber_range hooks; do
     [ -f "test_$name.py" ] || continue
     echo "== $name"
     timeout 240 ../squashfs-root/python/bin/python3 -I "test_$name.py" || failed+=("$name")

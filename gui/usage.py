@@ -18,6 +18,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 NAMES = {"codex": "Codex", "claude": "Claude"}
 SPANS = {"5h": 5 * 3600, "week": 7 * 86400}
 FULL = 98
+PACE = 35 * 60  # Seconds of readings that say how fast a plan is used right now.
 
 
 def provider(key):
@@ -192,6 +193,34 @@ def pick(usage, effort="medium", now=None):
     return "astra", "Codex has the most room left right now, so I picked Astra 6.3."
 
 
+def measured(readings):
+    """Put on each window of the last reading how fast it is used: percent an hour, None if that is not known yet."""
+    last = readings[-1]
+    for side in NAMES:
+        for w in last.get(side, {}).get("windows", ()):
+            w["speed"] = None
+            for old in readings[:-1]:  # The oldest that is still the same window.
+                hours = (last["at"] - old["at"]) / 3600
+                before = next((o for o in old.get(side, {}).get("windows", ()) if (o["name"], o.get("model")) == (w["name"], w.get("model"))), None)
+                if (before and 180 <= hours * 3600 <= PACE and before["used"] <= w["used"]
+                        and abs((before.get("resets") or 0) - (w.get("resets") or 0)) < 600):
+                    w["speed"] = round((w["used"] - before["used"]) / hours, 1)
+                    break
+
+
+def outlook(data, now=None):
+    """What plugins get: what is left of each window, how fast it goes and when it resets."""
+    now, out = time.time() if now is None else now, []
+    for side in NAMES:
+        for w in data.get(side, {}).get("windows", ()):
+            resets = w.get("resets")
+            over = bool(resets and resets <= now)  # Started anew since it was read.
+            out.append(dict(provider=side, model=w.get("model"), window=w["name"], left=100 if over else round(max(0, 100 - w["used"]), 1),
+                            speed=None if over else w.get("speed"), resets=None if over else resets,
+                            resets_in=(resets - now) / 60 if resets and not over else None, resets_text=clock(resets, now) if resets and not over else ""))
+    return out
+
+
 def burn(samples):
     out = {}
     for key, (_, _, _, cost) in MODELS.items():
@@ -218,6 +247,7 @@ class Meter:
                     self.samples.append(json.loads(line))
                 except ValueError:
                     pass
+        self.readings = []
         self.data = dict(at=0, burn=burn(self.samples))
 
     async def get(self, max_age=0):
@@ -225,7 +255,10 @@ class Meter:
         async with self.lock:
             # Someone else may have refreshed while this waited for the lock.
             if self.data["at"] < asked - max_age:
-                self.data = dict(await self.reader(), burn=burn(self.samples))
+                data = dict(await self.reader(), burn=burn(self.samples))
+                self.readings = [r for r in self.readings if 0 <= data["at"] - r["at"] <= PACE] + [data]
+                measured(self.readings)
+                self.data = data
         return self.data
 
     def used(self, key):
