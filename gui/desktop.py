@@ -268,7 +268,7 @@ class Desktop:
     async def can_open(name):
         if compositor.kind() == "windows":
             from winbridge import request
-            return await asyncio.to_thread(request, "check", name=name)
+            return bool(await asyncio.to_thread(request, "check", name=name))
         out = await call(
             "/usr/bin/python3",
             HERE / "launch_app.py",
@@ -345,12 +345,22 @@ class Desktop:
             raise ValueError("Invalid link")
         if compositor.kind() == "windows":
             from winbridge import request
-            before = self.focus.get("address")
+            names = await asyncio.to_thread(request, "check", name=name)
+            if isinstance(names, list) and not typing:  # To type, a new window: what runs in a terminal cannot be seen from here.
+                with suppress(RuntimeError):
+                    if found := await self.focus_app(name, *names):
+                        return {"open": "app", "opened_app": found}
+            before = self.focus
             result = await asyncio.to_thread(request, "open", name=name)
+            if not result["open"]:
+                self.apps = result
+                raise ValueError("open_not_found")
             for _ in range(50):
                 await asyncio.sleep(.1)
                 current = await query("activewindow")
-                if current.get("address") and current["address"] != before:
+                if current.get("address") and (current["address"] != before.get("address")
+                                               # A link opens in the browser that may be in front already.
+                                               or result["open"] == "url" and current["title"] != before.get("title")):
                     break
             else:
                 if typing:

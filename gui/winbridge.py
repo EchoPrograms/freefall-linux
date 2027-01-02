@@ -97,6 +97,16 @@ def tool(name, args):
             request("release")
     elif name in ("wpctl", "playerctl", "brightnessctl"):
         return request("media", name=name, args=args).encode()
+    elif name == "notify-send":
+        request("notify", title=args[-2], text=args[-1])
+    elif name == "xdg-open":
+        if Path(args[0]).is_dir():
+            from winpaths import convert
+            request("folder", path=convert("-w", Path(args[0]).resolve()))
+        elif args[0].startswith(("https://", "http://", "mailto:")):
+            request("open", name=args[0])
+        else:
+            os.execv("/usr/bin/xdg-open", ["xdg-open", *args])
     elif name == "flm":
         import signal
         import time

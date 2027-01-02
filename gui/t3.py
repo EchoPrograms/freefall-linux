@@ -9,14 +9,19 @@ import uuid
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+
+import winpaths
 
 import httpx
 from websockets.asyncio.client import connect
 
 RUNTIME = Path.home() / ".t3/userdata/server-runtime.json"
 CLI = [str(Path.home() / ".t3/bin/t3")]
-PROJECT_DIR = Path.home() / "Freefall"
+PROJECT_DIR = winpaths.projects()
+if winpaths.native_t3():
+    RUNTIME = PROJECT_DIR.parent / ".t3/userdata/server-runtime.json"
+    CLI = [os.environ["FREEFALL_T3_WINDOWS_CLI"]]
 CLOSED = "T3 Code was closed"
 GONE_AFTER = 20.0
 # T3 lets Codex and Claude screen risky actions themselves in this mode
@@ -47,7 +52,13 @@ STEPS = {"pending": "todo", "running": "doing", "completed": "done"}
 
 def _runtime():
     info = json.loads(RUNTIME.read_text())
-    os.kill(info["pid"], 0)
+    if winpaths.native_t3():
+        # A native PID has no meaning in the guest. The descriptor call checks liveness.
+        origin = urlsplit(info["origin"])
+        if origin.scheme != "http" or origin.hostname not in ("127.0.0.1", "localhost", "::1") or origin.username:
+            raise ValueError("Expected a local T3 server")
+    else:
+        os.kill(info["pid"], 0)
     return info
 
 
@@ -89,7 +100,11 @@ async def open_app(agent=None):
             pass  # T3 is not running yet: just start the app
         finally:
             await t3.close()
-    _, argv = open_command(environment_id, thread_id)
+    url, argv = open_command(environment_id, thread_id)
+    if winpaths.native_t3():
+        from winbridge import request
+        await asyncio.to_thread(request, "t3", url=url)
+        return
     process = await asyncio.create_subprocess_exec(
         *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
@@ -515,12 +530,12 @@ class T3:
             wanted = [root] if ours else [root, *root.parents]
             for path in wanted:
                 for project in projects:
-                    if Path(project["workspaceRoot"]).resolve() == path:
+                    if winpaths.same_workspace(project["workspaceRoot"], path):
                         return project["id"]
             root.mkdir(parents=True, exist_ok=True)
             created = await self._http("POST", "/api/projects/mutate", {
                 "type": "project.create", "commandId": str(uuid.uuid4()), "projectId": str(uuid.uuid4()),
-                "title": "Freefall" if ours else root.name or "root", "workspaceRoot": str(root),
+                "title": "Freefall" if ours else root.name or "root", "workspaceRoot": winpaths.to_windows(root),
                 "createWorkspaceRootIfMissing": True})
             return created["id"]
 
@@ -550,7 +565,7 @@ class T3:
         roots = {p["id"]: p["workspaceRoot"] for p in await self._projects()}
         native = dict(threadId=t["id"], projectId=t["projectId"], environmentId=(await _descriptor())["environmentId"])
         return dict(native=native, model=key, effort=effort, task=t.get("title") or "T3 thread",
-                    dir=t.get("worktreePath") or roots.get(t["projectId"], ""))
+                    dir=winpaths.to_linux(t.get("worktreePath") or roots.get(t["projectId"], "")))
 
     def detach(self, agent):
         """Drop the local subscription only. Never interrupt the provider run."""
@@ -562,7 +577,7 @@ class T3:
     async def newest_thread(self):
         """Id of the latest thread in the Freefall project, or None."""
         projects = {p["id"] for p in await self._projects()
-                    if Path(p["workspaceRoot"]).resolve() == PROJECT_DIR.resolve()}
+                    if winpaths.same_workspace(p["workspaceRoot"], PROJECT_DIR.resolve())}
         shell = await self._http("GET", "/api/orchestration/shell")
         threads = [t for t in shell.get("threads") or [] if t.get("projectId") in projects]
         return max(threads, key=lambda t: t.get("updatedAt", ""))["id"] if threads else None
@@ -581,6 +596,11 @@ class T3:
             raise
         except Exception:
             raise RuntimeError("Could not reach T3 Code") from None
+        if winpaths.native_t3() and agent.get("dir"):
+            # Translate only Freefall's generated preamble. Leave the user's words intact.
+            directory = agent["dir"]
+            prompt = prompt.replace("Work in this folder: " + directory + "\n",
+                                    "Work in this folder: " + winpaths.to_windows(directory) + "\n", 1)
         thread_id = str(uuid.uuid4())
         await self._rpc("orchestration.launchThread", {
             "commandId": str(uuid.uuid4()), "threadId": thread_id, "projectId": project_id,

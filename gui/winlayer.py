@@ -76,3 +76,14 @@ def set_keyboard_mode(win, mode):
 
 def get_keyboard_mode(win):
     return KeyboardMode(win.get_accept_focus())
+
+
+def select_monitor(display, screens, active):
+    """WSLg's X11 root can start at the leftmost screen instead of Windows' primary."""
+    outputs = [display.get_monitor(i) for i in range(display.get_n_monitors())]
+    if len(outputs) == len(screens):
+        # Match physical order even if one screen has a different logical pixel scale.
+        order = sorted(screens, key=lambda m: (m["x"], m["y"]))
+        return sorted(outputs, key=lambda m: (m.get_geometry().x, m.get_geometry().y))[order.index(active)]
+    x, y = (active[k] - min(m[k] for m in screens) for k in ("x", "y"))
+    return display.get_monitor_at_point(x + 1, y + 1)

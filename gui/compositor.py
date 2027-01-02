@@ -320,7 +320,9 @@ def _binds():
 @cache
 def about():
     if kind() == "windows":
-        return "Windows desktop. Open apps by Start menu name. Background commands and agent workspaces run inside WSL Linux."
+        return ("Windows desktop. Open apps by Start menu name. Background commands run under Bash in WSL. "
+                "Use /mnt/c/ for Windows files. For Windows system information use powershell.exe -NoProfile "
+                "-NonInteractive -Command with a quoted argument. Never type shell commands into the desktop.")
     name = {"hyprland": "Hyprland", "sway": "Sway"}.get(kind(), "")
     number = version().removeprefix("sway version ").split(" ")[0] if name else ""
     try:
