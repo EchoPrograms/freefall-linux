@@ -56,7 +56,7 @@ async def main():
 
     # What the program can do but the prompt leaves out, the model does not know it has.
     drive = native.prompt._PROMPTS[native.PLATFORM]
-    lines = MUTATING - ELEMENT_VERBS | native.ERRANDS - {"alexa", "house"} | {  # Those two: alexa.told, once it is set up.
+    lines = MUTATING - ELEMENT_VERBS | native.ERRANDS - {"alexa", "house", "plugin"} | {  # Those: alexa.told and plugins.told.
         "inspect", "run", "sketch", "place", "mark", "dictate", "standby", "recall", "hide", "forget"}
     assert not (missing := {v for v in lines if not re.search(rf"(?m)^{v}\b|\| {v}\b|write {v} ", drive)}), missing
     voices = re.findall(r'(?m)^    "(\w+)": \("\w\w_', Path(native.__file__).with_name("speak.py").read_text())
