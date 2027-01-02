@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keep the interop session alive as long as the bar or companion needs it.
+# Keep the interop session alive as long as the bar or companion needs it. toggle: also switch the microphone.
 set -euo pipefail
 umask 077
 root=$HOME/.local/opt/freefall
@@ -12,8 +12,14 @@ export DISPLAY="${DISPLAY:-:0}"
 systemctl --user import-environment DISPLAY PULSE_SERVER
 mkdir -p "$XDG_RUNTIME_DIR/freefall-guide"
 exec 9>"$XDG_RUNTIME_DIR/freefall-guide/launcher.lock"
-if ! flock -n 9; then
+open_bar() {
     systemctl --user start freefall-guide.service
+    if [[ ${1:-} == toggle ]]; then
+        systemctl --user kill --kill-whom=main --signal=USR1 freefall-guide.service
+    fi
+}
+if ! flock -n 9; then
+    open_bar "$@"
     exit
 fi
 # The Windows interop socket belongs to this launch. Keep it out of global systemd settings.
@@ -47,7 +53,7 @@ for ((i=0; i<100; i++)); do
     sleep .1
 done
 /usr/bin/python3 -c 'import winbridge; print("Windows displays:", winbridge.request("query", which="monitors"))'
-systemctl --user start freefall-guide.service
+open_bar "$@"
 if [[ $(cat "$root/windows-phone") == 1 ]]; then
     systemctl --user start freefall-phone.service
 fi

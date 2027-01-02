@@ -8,7 +8,7 @@ export FREEFALL_WINDOWS=1
 export PATH="$HOME/.local/bin:$PATH"
 bash install.sh --yes
 mkdir -p "$root/windows-bin"
-for tool in grim wl-copy wl-paste wtype freefall-wayland playerctl wpctl brightnessctl; do
+for tool in grim wl-copy wl-paste wtype freefall-wayland playerctl wpctl brightnessctl notify-send xdg-open; do
     ln -sfn ../gui/winbridge.py "$root/windows-bin/$tool"
 done
 chmod +x "$root/gui/winbridge.py"

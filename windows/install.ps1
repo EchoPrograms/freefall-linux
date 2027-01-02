@@ -31,9 +31,14 @@ try {
     wsl.exe --exec bash -l ./setup.sh $root ([int]$Phone.IsPresent) $env:USERPROFILE $t3cli
     Check-Exit 'Freefall in WSL'
 } finally { Pop-Location }
-$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Freefall.lnk'))
-$shortcut.TargetPath = Join-Path $root 'Freefall.cmd'
-$shortcut.WorkingDirectory = $root
-$shortcut.WindowStyle = 7
-$shortcut.Save()
+$entries = @{ 'Freefall' = ''; 'Freefall microphone' = 'toggle'; 'Stop Freefall' = 'stop' }
+foreach ($name in $entries.Keys) {
+    # An existing shortcut is changed in place, so a key that the user gave it stays.
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"))
+    $shortcut.TargetPath = Join-Path $root 'Freefall.cmd'
+    $shortcut.Arguments = $entries[$name]
+    $shortcut.WorkingDirectory = $root
+    $shortcut.WindowStyle = 7
+    $shortcut.Save()
+}
 Write-Host 'Sign in to Codex or Claude in WSL, then open Freefall from Start.'

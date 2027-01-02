@@ -100,6 +100,43 @@ async def check():
     with patch("winbridge.request") as call:
         await desk.write("text")
         call.assert_called_once_with("text", text="text", address="0x22")
+    display["x"] = -1280
+    clients = [{"class": "chrome", "title": "Page", "address": "0x33", "pid": 1, "mapped": True, "monitor": 0}]
+    display["id"] = 0
+    opened = []
+    def host(op, **fields):
+        if op == "query":
+            return {"monitors": [display], "activewindow": clients[0], "clients": clients}[fields["which"]]
+        if op == "check":
+            return ["chrome"] if fields["name"] == "google chrome" else False
+        opened.append(fields["name"])
+        return {"open": None, "fit": False, "apps": ["Notepad"]} if fields["name"] == "gimp" else {"open": "app"}
+    with patch("winbridge.request", side_effect=host), patch("desktop.call", AsyncMock()) as focus, patch("desktop.asyncio.sleep", AsyncMock()):
+        desk.geometry = None
+        await desk.state()
+        assert (await desk.open("google chrome"))["opened_app"] == "chrome"
+        assert focus.call_args.args[-2:] == ("focus", "0x33") and not opened  # The window that was open, not a new one.
+        try:
+            await desk.open("google chrome", typing=True)
+        except RuntimeError as error:
+            assert str(error) == "stale_target" and opened == ["google chrome"]
+        else:
+            raise AssertionError("typing into an old window")
+        try:
+            await desk.open("gimp")
+        except ValueError as error:
+            assert str(error) == "open_not_found" and desk.apps["apps"] == ["Notepad"]
+        else:
+            raise AssertionError("opened a missing app")
+    with patch("winbridge.request") as call, TemporaryDirectory() as tmp:
+        winbridge.tool("notify-send", ["-u", "critical", "Pairing", "Code: 1"])
+        call.assert_called_with("notify", title="Pairing", text="Code: 1")
+        with patch("winpaths.convert", return_value=r"\\wsl.localhost\Ubuntu\tmp") as convert:
+            winbridge.tool("xdg-open", [tmp])
+            convert.assert_called_once_with("-w", Path(tmp).resolve())
+            call.assert_called_with("folder", path=r"\\wsl.localhost\Ubuntu\tmp")
+        winbridge.tool("xdg-open", ["https://example.com"])
+        call.assert_called_with("open", name="https://example.com")
 
 
 if __name__ == "__main__":

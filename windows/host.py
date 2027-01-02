@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 
@@ -64,8 +64,12 @@ def known_folder(name):
         return str(Path.home() / name.capitalize())
 
 
+def simple(name):
+    return "".join(ch for ch in name.casefold() if ch.isalnum())
+
+
 def application(name, apps):
-    """Only registered programs, known user folders and explicit web links."""
+    """Only registered programs, folders of the user and explicit web links."""
     url = urlsplit(name)
     if url.scheme in ("https", "http") and url.hostname and not any(ord(ch) < 32 for ch in name):
         return "url", name
@@ -76,7 +80,22 @@ def application(name, apps):
         return "folder", known_folder(key)
     if key in apps:
         return "app", apps[key]
+    if (target := simple(name)) and not set(name) & set(':/\\'):
+        found = {app for title, app in apps.items() if simple(title) == target}
+        if len(found) == 1:
+            return "app", found.pop()
+        if target == "home":
+            return "folder", str(Path.home())
+        folders = [p for p in Path.home().iterdir() if simple(p.name) == target and p.is_dir()]
+        if len(folders) == 1:
+            return "folder", str(folders[0])
     raise ValueError("open_not_found")
+
+
+def suggestions(name, apps):
+    """What a name that opens nothing could have meant, in the shape of gui/launch_app.py."""
+    fit = [title for title in apps if simple(name) and simple(name) in simple(title)]
+    return {"open": None, "fit": bool(fit), "apps": sorted(fit or apps)}
 
 
 def locked():
@@ -128,9 +147,12 @@ def window(hwnd, displays=None):
             handle.Close()
     except (OSError, api.error):
         pass
+    # Hidden by the shell: on another virtual desktop, or a suspended Store app.
+    cloaked = c.c_int()
+    c.windll.dwmapi.DwmGetWindowAttribute(c.c_void_p(hwnd), 14, c.byref(cloaked), 4)
     return {"address": hex(hwnd), "class": app, "title": gui.GetWindowText(hwnd), "pid": pid,
             "at": [left, top], "size": [right-left, bottom-top], "mapped": not gui.IsIconic(hwnd),
-            "workspace": {"id": 1}, "monitor": next((m["id"] for m in (displays or monitors()) if m["name"] == info["Device"]), -1)}
+            "workspace": {"id": 0 if cloaked.value else 1}, "monitor": next((m["id"] for m in (displays or monitors()) if m["name"] == info["Device"]), -1)}
 
 
 def query(which):
@@ -280,12 +302,16 @@ def send(output, event):
 
 
 def write(text):
-    raw = text.encode("utf-16-le")
+    raw = text.replace("\r\n", "\n").encode("utf-16-le")
     target = gui.GetForegroundWindow()
     for i in range(0, len(raw), 2):
-        if i % 64 == 0 and (locked() or target != gui.GetForegroundWindow()):
+        # A Return can open another window, so look again after each.
+        if (i % 64 == 0 or raw[i-2:i] == b"\n\0") and (locked() or target != gui.GetForegroundWindow()):
             raise PermissionError("Focus changed")
         unit = int.from_bytes(raw[i:i+2], "little")
+        if unit in (9, 10):  # Many programs ignore these as characters.
+            press({9: 15, 10: 28}[unit])
+            continue
         inject(unit, 4)
         inject(unit, 6)
 
@@ -295,7 +321,12 @@ def action(action, arg):
         if not user.LockWorkStation():
             raise OSError("Could not lock Windows")
     elif action == "focus":
-        gui.SetForegroundWindow(int(arg, 16))
+        hwnd = int(arg, 16)
+        if gui.IsIconic(hwnd):
+            gui.ShowWindow(hwnd, 9)
+        # Windows only lets the program with the latest input raise a window. An empty mouse event is enough.
+        api.mouse_event(0, 0, 0, 0, 0x05C7D1FE)
+        gui.SetForegroundWindow(hwnd)
     elif action in ("cycle", "close", "fullscreen"):
         press(*{"cycle": (15, 8), "close": (62, 8), "fullscreen": (87, 0)}[action])
     elif action == "float":
@@ -350,6 +381,28 @@ async def playing():
     return f"{state}\t{info.title}\t{info.artist}"
 
 
+def notify(title, text):
+    """Windows shows the balloon of a tray icon as a notification. The icon goes after a minute."""
+    import threading
+    import time
+    def show():
+        hwnd = gui.CreateWindowEx(0, "Static", "Freefall", 0, 0, 0, 0, 0, -3, 0, 0, None)  # Message-only.
+        try:
+            gui.Shell_NotifyIcon(0, (hwnd, 0, 0x16, 0, gui.LoadIcon(0, 32512), "Freefall", text[:255], 0, title[:63], 1))
+            shown.append(True)
+            ready.set()
+            time.sleep(60)
+            gui.Shell_NotifyIcon(2, (hwnd, 0))
+        finally:
+            ready.set()
+            gui.DestroyWindow(hwnd)
+    shown, ready = [], threading.Event()
+    threading.Thread(target=show, daemon=True).start()
+    ready.wait(3)
+    if not shown:
+        raise OSError("Windows refused the notification")
+
+
 def access(op, pid, title, **args):
     import uiautomation as ui
     hwnd = gui.GetForegroundWindow()
@@ -379,6 +432,19 @@ def access(op, pid, title, **args):
     return {"el": {"role": role, "title": el.Name[:200]}}
 
 
+def browser():
+    """The Start menu name of the default browser, or None."""
+    import winreg
+    key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as choice:
+            program = winreg.QueryValueEx(choice, "ProgId")[0].lower()
+    except OSError:
+        return None
+    names = {"chrome": "google chrome", "msedge": "microsoft edge", "firefox": "firefox", "brave": "brave"}
+    return next((title for start, title in names.items() if program.startswith(start)), None)
+
+
 def start_apps():
     # Start menu identifiers come from the OS, never from the planner.
     cmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress"
@@ -387,7 +453,7 @@ def start_apps():
     rows = json.loads(raw.decode("utf-8-sig"))
     apps = {row["Name"].casefold(): row["AppID"] for row in rows}
     for alias, title in {"edge":"microsoft edge", "chrome":"google chrome", "terminal":"windows terminal",
-                         "firefox":"mozilla firefox", "calculator":"calculator"}.items():
+                         "firefox":"mozilla firefox", "files":"file explorer", "browser":browser(), "web browser":browser()}.items():
         if title in apps:
             apps.setdefault(alias, apps[title])
     return apps
@@ -537,6 +603,12 @@ def handle(op, **args):
         return write(args["text"])
     if op == "media":
         return media(**args)
+    if op == "notify":
+        return notify(**args)
+    if op == "folder":
+        if not os.path.isdir(args["path"]):
+            raise ValueError("Not a folder")
+        return os.startfile(args["path"])
     if op == "access":
         result = access(**args["fields"])
         if locked():
@@ -546,11 +618,10 @@ def handle(op, **args):
         try:
             kind, target = application(args["name"], apps)
         except ValueError:
-            if op == "check":
-                return False
-            raise
+            return False if op == "check" else suggestions(args["name"], apps)
         if op == "check":
-            return True
+            # An app's other name, by which an open window may be known.
+            return [PureWindowsPath(target).stem] if kind == "app" else True
         os.startfile("shell:AppsFolder\\" + target if kind == "app" else target)
         return {"open": kind, "opened_app": args["name"]}
     raise ValueError("Unknown operation")
