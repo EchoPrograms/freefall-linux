@@ -24,12 +24,14 @@ for unit in freefall-guide freefall-curtain freefall-crew; do
 done
 for unit in freefall-guide freefall-curtain freefall-keyboard freefall-phone; do
     rm -f "${units:?}/${unit:?}.service" "${units:?}/${unit:?}.service.d/path.conf"
+    rm -f "${units:?}/${unit:?}.service.d/windows.conf"
     rmdir "$units/$unit.service.d" 2> /dev/null || true
 done
 systemctl --user daemon-reload > /dev/null 2>&1 || true
 rm -f "${home:?}/.local/bin/freefall-gui" "${home:?}/.local/share/applications/freefall.desktop" "${home:?}/.local/share/icons/freefall.svg"
 
-for name in gui lab phone integrations voxlock squashfs-root .venv hypr/freefall-wayland hypr/wtype silero.gguf \
+rm -f "${home:?}/.local/bin/freefall-windows"
+for name in windows-bin windows-phone windows-root gui lab phone integrations voxlock squashfs-root .venv hypr/freefall-wayland hypr/wtype silero.gguf \
     kokoro/kokoro-v1.0.onnx kokoro/voices-v1.0.bin; do
     rm -rf "${root:?}/${name:?}"
 done

@@ -107,6 +107,8 @@ def reason(log):
 
 def until_source(old):
     """Wait until the echo canceller offers its microphone, and not the one that is just closing."""
+    if compositor.kind() == "windows":
+        return
     if old:
         old.wait()
         time.sleep(0.1)
@@ -1825,7 +1827,7 @@ class Guide:
             return
         self.ensure_worker()
         # A private WebRTC echo-cancellation pair. No changes to default devices.
-        self.echo = None if self.remote.on else launch(
+        self.echo = None if self.remote.on or compositor.kind() == "windows" else launch(
             [
                 "pw-cli",
                 "-m",
@@ -1874,7 +1876,7 @@ class Guide:
         reader = self.reader = self.remote.microphone(p.stdin) if self.remote.on else launch(
             [
                 "parec",
-                "--device=ffguide_in",
+                *([] if compositor.kind() == "windows" else ["--device=ffguide_in"]),
                 "--latency-msec=20",
                 "--raw",
                 "--format=s16le",

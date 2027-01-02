@@ -17,9 +17,14 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 gi.require_version("Gdk", "3.0")
-gi.require_version("GtkLayerShell", "0.1")
+WINDOWS = os.environ.get("FREEFALL_WINDOWS") == "1"
+if not WINDOWS:
+    gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
-from gi.repository import GtkLayerShell as Layer
+if WINDOWS:
+    import winlayer as Layer
+else:
+    from gi.repository import GtkLayerShell as Layer
 
 __all__ = ["Gdk", "Gtk", "Ink", "Layer", "Pango", "drop", "surface"]
 
@@ -29,6 +34,9 @@ def surface(name, monitor):
     win.set_name(name)
     win.set_visual(win.get_screen().get_rgba_visual())
     win.set_app_paintable(True)
+    if WINDOWS:
+        Layer.setup(win, monitor)
+        return win
     Layer.init_for_window(win)
     Layer.set_namespace(win, name)
     Layer.set_monitor(win, monitor)

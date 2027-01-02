@@ -31,6 +31,8 @@ LOCK = 2  # The bit of Caps Lock.
 
 
 def program(name):
+    if os.environ.get("FREEFALL_WINDOWS") == "1":
+        return str(HELPERS.parent / "windows-bin" / name)
     return str(HELPERS / name) if (HELPERS / name).exists() else shutil.which(name) or name
 
 
@@ -64,6 +66,8 @@ class Control:
             raise OSError("no virtual input")
 
     async def send(self, op, **fields):
+        if os.environ.get("FREEFALL_WINDOWS") == "1" and op == "modifiers":
+            fields["browser"] = True
         mark()
         self.dev.stdin.write(json.dumps(dict(op=op, **fields)).encode() + b"\n")
         await self.dev.stdin.drain()

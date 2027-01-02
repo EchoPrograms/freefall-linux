@@ -1,5 +1,6 @@
 """Translate desktop names and explicitly taught launcher shortcuts into instant intents."""
 
+import compositor
 import json
 import re
 from pathlib import Path
@@ -45,7 +46,7 @@ class Shortcuts:
             FILE.write_text(json.dumps(saved, indent=2))
             return None, f"I’ll remember {saved[name]} for {name}."
         query = re.sub(r"^(?:go to|switch to|bring up|launch) ", "open ", clean)
-        intent = match(query, platform="linux")
+        intent = match(query, platform=compositor.platform())
         if (
             intent
             and intent.kind == "open"

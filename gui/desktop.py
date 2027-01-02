@@ -22,6 +22,8 @@ HELPERS = HERE.parent / "hypr"
 
 def helper(name):
     """The one that came with Freefall, else the distribution's."""
+    if compositor.kind() == "windows":
+        return str(HERE.parent / "windows-bin" / name)
     return str(HELPERS / name) if (HELPERS / name).exists() else shutil.which(name) or name
 BUTTONS = {"left": 272, "right": 273, "middle": 274}
 MODS = {"shift": 1, "control": 4, "option": 8, "cmd": 64}
@@ -122,6 +124,12 @@ class Access:
         self.lock = asyncio.Lock()
 
     async def ask(self, op, wait=0.3, **fields):
+        if compositor.kind() == "windows":
+            from winbridge import request
+            try:
+                return await asyncio.wait_for(asyncio.to_thread(request, "access", fields=dict(op=op, **fields)), wait)
+            except (OSError, ValueError):
+                return {}
         async with self.lock:
             if self.off:
                 return {}
@@ -224,6 +232,8 @@ class Desktop:
         }
 
     async def send(self, op, **fields):
+        if compositor.kind() == "windows" and (op == "press" or op == "key" and fields.get("down")):
+            fields["address"] = self.focus.get("address")
         if not self.dev:
             self.dev = await asyncio.create_subprocess_exec(
                 helper("freefall-wayland"),
@@ -256,6 +266,9 @@ class Desktop:
 
     @staticmethod
     async def can_open(name):
+        if compositor.kind() == "windows":
+            from winbridge import request
+            return await asyncio.to_thread(request, "check", name=name)
         out = await call(
             "/usr/bin/python3",
             HERE / "launch_app.py",
@@ -285,7 +298,7 @@ class Desktop:
                 and at[1] <= py < at[1] + size[1]
             ):
                 d = await self.access.ask(
-                    "at", pid=win["pid"], title=win["title"], x=round(px - at[0]), y=round(py - at[1])
+                    "at", address=win.get("address"), pid=win["pid"], title=win["title"], x=round(px - at[0]), y=round(py - at[1])
                 )
                 return d.get("el")
         return None
@@ -330,6 +343,19 @@ class Desktop:
         self.apps = None
         if link_error(name):
             raise ValueError("Invalid link")
+        if compositor.kind() == "windows":
+            from winbridge import request
+            before = self.focus.get("address")
+            result = await asyncio.to_thread(request, "open", name=name)
+            for _ in range(50):
+                await asyncio.sleep(.1)
+                current = await query("activewindow")
+                if current.get("address") and current["address"] != before:
+                    break
+            else:
+                if typing:
+                    raise RuntimeError("stale_target")
+            return result
         alias, terminal = name, False
         if re.fullmatch(r"[\w +'-]{1,60}", name):
             result = await call(
@@ -388,6 +414,8 @@ class Desktop:
 
     def at_prompt(self):
         """The window in front is a terminal whose shell waits for a command."""
+        if compositor.kind() == "windows":
+            return False  # A Windows PID must never be looked up in the WSL process table.
         pid = self.focus.get("pid")
         if not pid or running(pid):
             return False
@@ -414,6 +442,9 @@ class Desktop:
     async def write(self, text):
         """Type text. wtype numbers its keys by first use, so characters come from the codes of Escape, Backspace and so on,
         and Chromium then drops some, like every space of live dictation. So what a US keyboard has comes from its real keys."""
+        if compositor.kind() == "windows":
+            from winbridge import request
+            return await asyncio.to_thread(request, "text", text=text, address=self.focus.get("address"))
         for plain, part in ((k, "".join(g)) for k, g in groupby(text, TYPED.__contains__)):
             if plain:
                 for c in part:

@@ -21,7 +21,13 @@ TRANSFORMS = ["normal", "270", "180", "90", "flipped", "flipped-270", "flipped-1
 moved = None  # Where Freefall last put the pointer: Sway does not tell where it is.
 
 
+def platform():
+    return "windows" if os.environ.get("FREEFALL_WINDOWS") == "1" else "linux"
+
+
 def kind():
+    if platform() == "windows":
+        return "windows"
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return "hyprland"
     if os.environ.get("SWAYSOCK"):
@@ -77,6 +83,9 @@ def command(action, arg=None):
     """The program that does this. arg may hold {n}, filled in by the caller."""
     if action == "focus" and not valid(arg):
         raise ValueError("Invalid window handle")
+    if kind() == "windows":
+        return ["/usr/bin/python3", str(Path(__file__).with_name("winbridge.py")), action,
+                *([] if arg is None else [str(arg)])]
     if action == "lock":
         return ["/usr/bin/python3", str(Path(__file__).resolve()), "lock"]
     if kind() == "sway":
@@ -128,13 +137,15 @@ def run(action, arg=None):
 
 def clear_lock():
     """Ask for a crashed lock to be cleared. False: this compositor cannot."""
-    if kind() == "sway" or not lua():
+    if kind() in ("sway", "windows") or not lua():
         return None
     return ["hyprctl", "eval", "hl.clear_crashed_lockscreen()"]
 
 
 def lockers():
     """Commands to try, in this order, until the screen is locked."""
+    if kind() == "windows":
+        return [command("lock")]
     session = ["loginctl", "lock-session"]  # Needs hypridle, swayidle or the like to listen.
     if kind() != "sway" and shutil.which("hyprlock"):
         start = command("exec", "hyprlock")
@@ -165,6 +176,9 @@ def locked():
 
 def query_sync(which):
     """monitors, activewindow, clients, cursorpos, binds or layers, in Hyprland's shape."""
+    if kind() == "windows":
+        from winbridge import request
+        return request("query", which=which)
     if kind() == "sway":
         return _sway(which)
     if not kind():
@@ -305,6 +319,8 @@ def _binds():
 
 @cache
 def about():
+    if kind() == "windows":
+        return "Windows desktop. Open apps by Start menu name. Background commands and agent workspaces run inside WSL Linux."
     name = {"hyprland": "Hyprland", "sway": "Sway"}.get(kind(), "")
     number = version().removeprefix("sway version ").split(" ")[0] if name else ""
     try:

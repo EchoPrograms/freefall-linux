@@ -184,6 +184,8 @@ async def monitor():
 
 
 async def dpms(action):
+    if compositor.kind() == "windows":
+        return
     await run(*compositor.command("dpms", action == "enable"))
 
 
@@ -268,6 +270,8 @@ class Daemon:
                 print("could not lock the screen", file=sys.stderr, flush=True)
 
     async def unlock(self, phone, signature):
+        if compositor.kind() == "windows":
+            return await self.refuse(phone, "Unlock Windows on the computer first.")
         challenge, phone.challenge = phone.challenge, None
         if now() < self.no_unlock_until:
             return await self.refuse(phone, "Too many wrong tries. Unlock is off for 10 minutes.")
@@ -306,6 +310,8 @@ class Daemon:
 
     async def password(self, phone, text):
         """Typed into the real lock screen, which checks it. For browsers, which have no fingerprint key."""
+        if compositor.kind() == "windows":
+            return await self.refuse(phone, "Unlock Windows on the computer first.")
         if not isinstance(text, str) or not 0 < len(text) <= 500 or not text.isprintable():
             return await self.refuse(phone, "Enter the laptop's password.")
         if now() < self.no_unlock_until:
@@ -367,6 +373,15 @@ class Daemon:
         return what in self.holds and self.holds[what].returncode is None
 
     async def hold(self, what, on, why):
+        if compositor.kind() == "windows":
+            if what == "idle" and getattr(self, "awake", False) != on:
+                import winbridge
+                try:
+                    await asyncio.to_thread(winbridge.request, "awake", on=on)
+                    self.awake = on
+                except OSError:
+                    pass
+            return
         if on and not self.held(what):
             try:
                 self.holds[what] = await asyncio.create_subprocess_exec(
@@ -908,6 +923,8 @@ class Daemon:
                 if self.marker.exists():
                     await self.lock()
             finally:
+                if getattr(self, "awake", False):
+                    await self.hold("idle", False, "")
                 for what in list(self.holds):
                     await self.hold(what, False, "")
 
