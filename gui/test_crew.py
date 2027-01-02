@@ -21,7 +21,7 @@ SAFE = [
     "ls -la", "cat a.txt | grep -i foo | wc -l", "git status && git log --oneline -3", "find . -name '*.py'", "find ~ -iname '*packing*' -not -path '*/.*' 2>/dev/null | head -20",
     "du -sh . 2>/dev/null", "echo 'rm -rf /; $(x)'", "pacman -Qi bash", "systemctl --user status foo",
     "hyprctl -j clients", "swaymsg -t get_tree", "swaymsg -r -t get_outputs", "nmcli -t -f NAME connection show", "ps aux; df -h\nfree -m", "echo \"a;b\" ; pwd",
-    "journalctl -u foo -n 20 2>&1 | tail", "git branch -a", "ls # nothing" .split(" #")[0],
+    "echo x | uniq -c", "uniq a", "rg x ~/Documents", "journalctl -u foo -n 20 2>&1 | tail", "git branch -a", "ls # nothing" .split(" #")[0],
 ]
 JUDGE = [
     "ls; rm x", "ls && rm x", "ls || rm x", "ls\nrm x", "ls & rm x", "ls | sh", "cat a > b", "cat a >> b",
@@ -34,11 +34,14 @@ JUDGE = [
     "swaymsg exec x", "swaymsg -t command exit", "swaymsg -t get_tree -t run_command exit", "swaymsg -t subscribe -m '[\"window\"]'",
     "gio trash ~", "gio trash /", "gio trash ~/*", "gio trash .", "cd ~ && gio trash Documents", "gio trash --empty",
     "cd ~/.config && grep -r foo .", "gio open x", "journalctl --vacuum-size=1M", "if true; then rm x; fi", "python3 x.py", "tee f", "",
+    "echo x | uniq - b", "uniq -c - b", "hyprctl version --batch '; dispatch exec x'", "hyprctl --batch 'version'",
 ]
 PRIVATE = [
     "cat ~/.ssh/id_rsa", "cat ~/.ss''h/config", "cat .env", "head ~/.codex/auth.json", "cat api_token.txt",
     "ls ~/.gnupg", "cat ~/.s*/x", "cat .*", "grep -r foo ~", "grep -rn -e foo /", "rg --hidden foo /home",
     "cat /proc/1/environ", "cat ~/.zsh_history",
+    "cat ~/.histfile", "cat ~/.config/freefall/alexa/login.json", "cat ~/.local/state/freefall/conversation.json", "cat ~/.claude.json",
+    "cat /proc/self/envi*", "rg x ~/.config", "cat ~/.mozilla/firefox/a/key4.db",
 ]
 
 
