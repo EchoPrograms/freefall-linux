@@ -374,6 +374,36 @@ Tailscale only.
 - The service is `freefall-phone.service`, port 47615 on the Tailscale address, only for your own paired device.
   [phone/PROTOCOL.md](../phone/PROTOCOL.md) says what goes over the wire.
 
+### Without the computer
+
+When the computer cannot be reached, or none is paired, the Android app goes on by itself as **local mode**. It then talks to
+Codex directly, with your ChatGPT subscription. Once the computer is back, everything is as above.
+
+- Without a paired computer, tap **Use without a laptop**. With one, the app changes over by itself, says "On this phone" and
+  keeps looking for the computer.
+- Tap **Connect Codex** once and sign in with your ChatGPT account in the phone's browser.
+- Talk or type, also with pictures. It answers, searches the web and keeps notes. Speech uses the phone's own recognition and
+  voice, so those must be installed; recognition stays on the phone if Android offers that, else Android's service does it.
+- It cannot see, open or do anything on the computer.
+- **Remember**: "Remember that the bike code is blue" is only kept, and nothing is started by it. Ask for it, correct it or have it
+  forgotten later. **Memory** in the menu shows all of it; tap an entry to remove it.
+- **Requests for the computer**: "When the laptop is back, start an agent that tidies the downloads" waits, and runs by itself
+  once the computer is connected. Say several at once, if you like. They run one after the other, in your order and each only
+  once, as if you had typed them on the phone: sensitive steps still ask. At most 20 wait. **For the laptop** in the menu shows
+  them; tap one to remove it.
+- Notes and memories are kept on both sides. What changed on the phone goes to the computer when it connects, and the other way
+  round. If a note changed on both, the phone's becomes "Shopping phone" next to "Shopping", so that nothing is lost. While the
+  computer is locked, the phone gets none of its notes and memories.
+- With the app closed, the phone looks for the computer about every 15 minutes while something waits, so it can take that long.
+  Android may delay it to save power. Opening the app does it at once. After **Force stop** in Android's settings it only
+  goes on when you open the app.
+- **Alexa** in the menu signs the phone in to Amazon by itself: it does not get the computer's sign-in. Choose the Echo that
+  carries out the orders. The rules are those [above](#lights-and-music-through-alexa-optional): doors, heat and the like ask
+  first, and buying is blocked.
+- The sign-ins, notes, memories and requests are in the app's private storage and are left out of Android's backups. **Sign out of Codex** is
+  in the menu, **Sign out** of Alexa on its page. Also deregister the device in your Amazon account.
+- Both sign-ins are unofficial uses of OpenAI's and Amazon's services, so either can stop working.
+
 ### In a browser
 
 The web app does what the Android app does, in a browser on a phone or a computer, and adds **Computer mode**: you see the
