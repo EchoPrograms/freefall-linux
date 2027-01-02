@@ -7,7 +7,7 @@ about: Something does not work
 
 **What happened, and what you expected**
 
-**System**: distribution, compositor and version, model in the bar (Codex, Claude, Qwen)
+**System**: distribution, compositor and version, model in the bar (Codex, Claude, or which local model and server)
 
 **Log** (`journalctl --user -u freefall-guide -n 50`)
 
