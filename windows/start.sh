@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Keep the interop session alive as long as the bar or companion needs it.
+set -euo pipefail
+umask 077
+root=$HOME/.local/opt/freefall
+host=$(cat "$root/windows-root")
+cd "$root/gui"
+export FREEFALL_WINDOWS=1
+export PATH="$root/windows-bin:$PATH"
+export PULSE_SERVER="${PULSE_SERVER:-unix:/mnt/wslg/PulseServer}"
+export DISPLAY="${DISPLAY:-:0}"
+systemctl --user import-environment DISPLAY PULSE_SERVER
+mkdir -p "$XDG_RUNTIME_DIR/freefall-guide"
+exec 9>"$XDG_RUNTIME_DIR/freefall-guide/launcher.lock"
+if ! flock -n 9; then
+    systemctl --user start freefall-guide.service
+    exit
+fi
+/usr/bin/python3 winbridge.py serve "$host/runtime/Scripts/python.exe" "$(wslpath -w "$host/host.py")" 9>&- &
+bridge=$!
+cleanup() {
+    systemctl --user stop freefall-guide.service freefall-phone.service || true
+    kill "$bridge" 2>/dev/null || true
+}
+trap cleanup EXIT
+for ((i=0; i<100; i++)); do
+    kill -0 "$bridge"
+    if /usr/bin/python3 -c 'import winbridge; winbridge.request("locked")' 2>/dev/null; then
+        break
+    fi
+    sleep .1
+done
+/usr/bin/python3 -c 'import winbridge; print("Windows displays:", winbridge.request("query", which="monitors"))'
+systemctl --user start freefall-guide.service
+if [[ $(cat "$root/windows-phone") == 1 ]]; then
+    systemctl --user start freefall-phone.service
+fi
+while systemctl --user is-active --quiet freefall-guide.service freefall-phone.service; do
+    kill -0 "$bridge"
+    sleep 1
+done

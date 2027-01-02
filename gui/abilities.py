@@ -273,7 +273,8 @@ class Abilities:
     async def start(self):
         """Without the model, or an NPU for it, everything goes to the main model as before."""
         models = Path.home() / ".config/flm/models"
-        if not (shutil.which("flm") and (models / "D3-Lite-NPU2").exists()):
+        native = compositor.kind() == "windows" and os.environ.get("FREEFALL_WINDOWS_D3") == "1"
+        if not (shutil.which("flm") and (native or (models / "D3-Lite-NPU2").exists())):
             return
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))

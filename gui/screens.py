@@ -18,6 +18,7 @@ from freefall.types import Frame, Message
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compositor
 from name import fit
 
 PROMPT = fit("""You are Freefall Guide on a Linux desktop. Talk to the user, never execute actions.
@@ -30,7 +31,7 @@ arrow startX startY endX endY "Short label"
 point x y "Short label"
 Start with one short say line. Put drawings immediately after it. Use drawings for visible targets when appropriate. Use up to four,
 avoid speculative marks. Quote text as JSON strings. No other commands. Do not claim to
-have clicked. If no image is provided, answer conversationally without annotations.""")
+have clicked. If no image is provided, answer conversationally without annotations.""".replace("Linux", "Windows" if compositor.platform() == "windows" else "Linux"))
 
 
 def parse(lines, w, h):

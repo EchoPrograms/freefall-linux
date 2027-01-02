@@ -8,6 +8,19 @@ permissions:
   contents: read
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test desktop helper
+        shell: pwsh
+        run: |
+          py -3.12 -m venv "$env:RUNNER_TEMP/freefall"
+          $python = "$env:RUNNER_TEMP/freefall/Scripts/python.exe"
+          & $python -m pip install -r windows/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python windows/test_host.py
   lint:
     runs-on: ubuntu-24.04
     steps:

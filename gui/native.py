@@ -216,9 +216,14 @@ DRIVE = [
 - The user never sees say or done text. answer "..." is shown on screen and read aloud. Use it only to give what was asked for or to ask for something you need, with done after it in the same turn. Say only what you have seen on the screen or read, never a result you still expect. Keep it to one or two short spoken sentences with only what was asked. A summary or comparison may have up to 100 words in short lines. No introduction, no offers, no web addresses or list of sources, nothing about how you found it. Never write an answer to say that an action worked, or to make conversation.""",
     ),
 ]
+PLATFORM = compositor.platform()
 for old, new in DRIVE:
-    assert old in prompt._PROMPTS["linux"], old
-    prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(old, new)
+    if PLATFORM == "windows":
+        old = old.replace("win (the Super key) to open the app search", "win to open Start").replace(
+            "is the Super key", "is the Windows key")
+        new = new.replace("Super key", "Windows key")
+    assert old in prompt._PROMPTS[PLATFORM], old
+    prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(old, new)
 
 _ANSWER = "(your written answer, shown as a card on screen; \\n starts a new line)\n"
 _KEEP = "needing it on the screen, like steps they follow)"
@@ -229,17 +234,17 @@ PLACES = (
     "                                          (without numbers it is at the bottom of the screen: for talk, and for what is not about one visible thing)\n"
 )
 if "--local" not in sys.argv:  # Too long for Qwen.
-    assert _ANSWER in prompt.GUIDE_PROMPT and _KEEP + "\n" in prompt._PROMPTS["linux"]
+    assert _ANSWER in prompt.GUIDE_PROMPT and _KEEP + "\n" in prompt._PROMPTS[PLATFORM]
     prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES)
-    prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(_KEEP + "\n", _KEEP + "\n" + PLACES)
+    prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(_KEEP + "\n", _KEEP + "\n" + PLACES)
     _SHOWN = 'answer "..." is shown on screen and read aloud.'
-    assert _SHOWN in prompt._PROMPTS["linux"]
-    prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(
+    assert _SHOWN in prompt._PROMPTS[PLATFORM]
+    prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(
         _SHOWN, _SHOWN + ' Asked about something that is on the screen ("what is this", "what does that mean"), give the box of that before the text, like answer 200 310 180 24 "...". In all other answers no numbers.'
     )
     for place, more in (("Commands (coordinates are pixels", agents.SPLIT), ("\nHow to work:\n", agents.PROMPT)):
-        assert place in prompt._PROMPTS["linux"], place
-        prompt._PROMPTS["linux"] = prompt._PROMPTS["linux"].replace(place, more + place, 1)
+        assert place in prompt._PROMPTS[PLATFORM], place
+        prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(place, more + place, 1)
 
 _LINE = 'box X Y W H "label"       (outline a rectangle; highlight X Y W H is the same)\n'
 assert _LINE in prompt.GUIDE_PROMPT
@@ -248,7 +253,7 @@ prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_LINE, MARK + _LINE).replace(
     "mark what has text (mark finds the exact place), point at the first thing to use, step badges in order for a sequence, and box, "
     "circle or arrow for icons and pictures.",
 )
-prompt._PROMPTS["linux"] = fit(prompt._PROMPTS["linux"])
+prompt._PROMPTS[PLATFORM] = fit(prompt._PROMPTS[PLATFORM])
 prompt.GUIDE_PROMPT, prompt.GUIDE_PROMPT_V1 = fit(prompt.GUIDE_PROMPT), fit(prompt.GUIDE_PROMPT_V1)
 
 _asked = SessionBrain._asked
@@ -441,7 +446,7 @@ def planner_prompt(cfg, mode="guide"):
 
     return system_prompt(
         guide=mode == "guide",
-        platform="linux",
+        platform=compositor.platform(),
         language=cfg.stt_language,
         app_client=True,
         draw=True,
@@ -571,7 +576,7 @@ class Connection:
                 mode=mode,
                 drive_consent=cfg.drive_allowed,
                 capture="screen",
-                platform="linux",
+                platform=compositor.platform(),
                 confirmations=True,
                 displays=[{"id": 0}],
                 capabilities=["draw", "draw.visible"],

@@ -41,6 +41,12 @@ def others():
 
 
 def locked():
+    if os.environ.get("FREEFALL_WINDOWS") == "1":
+        from winbridge import request
+        try:
+            return request("locked") is not False
+        except (OSError, ValueError, KeyError):
+            return True
     env = os.environ
     try:
         with socket.socket(socket.AF_UNIX) as sock:

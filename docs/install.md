@@ -1,6 +1,8 @@
 # Installing and first start
 
-## Status
+For Windows 11 x64, see [Windows setup](windows.md).
+
+## Linux status
 
 Young software. It grew on one Hyprland laptop and was then made to install elsewhere. Expect rough edges.
 

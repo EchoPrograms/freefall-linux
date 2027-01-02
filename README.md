@@ -1,6 +1,6 @@
-# Freefall for Linux
+# Freefall
 
-A voice assistant for the Linux desktop (Hyprland and Sway). It sits in a small bar, listens, looks at the screen, and
+Freefall runs on Linux (Hyprland and Sway) and has an [experimental Windows 11 port](docs/windows.md) using WSL 2. It sits in a small bar, listens, looks at the screen, and
 clicks and types for you.
 
 ![The Freefall bar while it listens](docs/media/bar.png)
@@ -77,6 +77,8 @@ A Claude or Codex agent works in the background while you do something else.
 The [guide](docs/guide.md) describes all of it.
 
 ## Install
+
+On Windows, follow the [Windows setup and limitations](docs/windows.md). The commands below install the Linux desktop version.
 
 You need Hyprland or Sway on x86_64, a microphone, and the [Codex CLI](https://github.com/openai/codex) or
 [Claude Code](https://claude.com/claude-code) signed in to your own account.

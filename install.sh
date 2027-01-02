@@ -34,7 +34,7 @@ hub=$HOME/.cache/huggingface/hub/models--handy-computer--parakeet-unified-en-0.6
 [ "$(uname -m)" = x86_64 ] || die "only x86_64 is supported"
 [ "$(id -u)" != 0 ] || die "run this as your own user, not as root"
 [ "$repo" != "$root" ] || die "run this from a copy of the repository, not from $root"
-if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -z "${SWAYSOCK:-}" ]; then
+if [ "${FREEFALL_WINDOWS:-}" != 1 ] && [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -z "${SWAYSOCK:-}" ]; then
     note "this is not a Hyprland or Sway session. Freefall only works in those two."
 fi
 
@@ -93,7 +93,11 @@ check_required() {
     need "has notify-send" libnotify libnotify-bin libnotify libnotify-tools
     need "has xdg-open" xdg-utils xdg-utils xdg-utils xdg-utils
     need "has systemctl && has systemd-run" systemd systemd systemd systemd
-    if [ $phone = 1 ]; then
+    if [ "${FREEFALL_WINDOWS:-}" = 1 ]; then
+        need "has tesseract" tesseract tesseract-ocr tesseract tesseract-ocr
+        need "/usr/bin/python3 -c 'import PIL'" python-pillow python3-pil python3-pillow python3-Pillow
+    fi
+    if [ $phone = 1 ] || [ "${FREEFALL_WINDOWS:-}" = 1 ]; then
         need "/usr/bin/python3 -c 'import cryptography' 2> /dev/null" python-cryptography python3-cryptography python3-cryptography python3-cryptography
     fi
     # Once each. Without awk, which a minimal system may lack too.
@@ -247,6 +251,9 @@ fi
 mkdir -p "$units" "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons"
 install -m 644 "$repo"/systemd/*.service "$units/"
 # The services get the PATH of this shell, so that they find codex, claude and node wherever you keep them.
+if [ "${FREEFALL_WINDOWS:-}" = 1 ]; then
+    PATH="$root/windows-bin:$PATH"
+fi
 path=${PATH//\\/\\\\}
 path=${path//\"/\\\"}
 path=${path//%/%%}

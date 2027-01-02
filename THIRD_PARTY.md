@@ -27,3 +27,7 @@ gtk-layer-shell, grim, wtype, PipeWire, Tesseract and others) come from your dis
 
 The MIT licence in [LICENSE](LICENSE) covers the code in this repository, apart from `voxlock/`, which has
 [its own](voxlock/LICENSE).
+
+## Windows preview
+
+The Windows installer downloads packages into a per-user virtual environment. [Windows dependencies](windows/requirements.txt) cover Pillow imaging, pywin32, UIAutomation, pycaw, PyWinRT media controls, screen-brightness-control, WMI and pyvda. WSL, Python for Windows, Tailscale, provider CLIs and optional FastFlowLM are installed separately. The Linux half uses the same model downloads and licences listed above.

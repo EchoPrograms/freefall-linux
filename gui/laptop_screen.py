@@ -61,6 +61,9 @@ def backlight(name=None):
 def visible():
     """Whether the built-in panel is lit. None: there is none, or the desktop does not say."""
     try:
+        if compositor.kind() == "windows":
+            import winbridge
+            return winbridge.request("screen")
         name = panel()
         if not name:
             return None
@@ -89,6 +92,9 @@ def put(device, target, subsystem="backlight"):
 
 
 def brightness(action, *, maintain=False):
+    if compositor.kind() == "windows" and action in ("brightness up", "brightness down"):
+        import winbridge
+        return winbridge.request("media", name="brightnessctl", args=["10%+" if action.endswith("up") else "10%-"])
     device = backlight(panel())
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / "brightness.lock").open("a") as lock:
@@ -154,6 +160,10 @@ def unsupported():
 def change(action):
     if action not in ("off", "on"):
         raise ValueError(action)
+    if compositor.kind() == "windows":
+        import winbridge
+        visible = winbridge.request("screen", action=action)
+        return "Screen on." if visible else "Laptop screen blacked out. Touch the laptop to restore it."
     if why := unsupported():
         return why
     subprocess.run(["systemctl", "--user", "start" if action == "off" else "stop", UNIT],
