@@ -122,7 +122,7 @@ SAID = (
     'done only when the task itself is finished too. If it is neither a change nor an addition, it is only talk: finish the task without an answer to it. If that talk was probably for '
     'somebody else (another person, a call, themselves), your first line now is standby auto, then go on with the task as before.'
 )
-ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad", "plugin"}  # Lines that seldom are a step of a task on the screen.
+ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad", "plugin", "hook"}  # Lines that seldom are a step of a task on the screen.
 GO_ON = (
     "Look at the screen first, it may have changed since. Go on from there, and never repeat a step that worked, above all nothing that sent, "
     "paid, deleted or made something. Where it failed, find another way."
@@ -907,6 +907,8 @@ class Connection:
             name = agents.spoken(a.get("agent") or a.get("name", ""))
             return dict(adopt="Following thread", start="Starting agent", tell="Telling agent", ask="Asking agent", read="Reading report", stop="Stopping agent",
                         open="Opening agent")[a["op"]], ": ".join(filter(None, (name, a.get("task") or a.get("text"))))
+        if v == "hook":
+            return "Watching for" if a["op"] == "add" else "Stopped watching", a["name"]
         if v == "place":
             return ("Moving", "") if a["id"] else ("Placing", picture.subject(a["source"]))
         if v == "show":
@@ -1095,7 +1097,7 @@ class Connection:
                 self.last = v
                 return {}
             await self.aim(cmd, f)
-            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad", "plugin"):
+            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad", "plugin", "hook"):
                 self.last = v
                 await self.extra(cmd, f)
                 return {}
@@ -1151,6 +1153,17 @@ class Connection:
                 if line == cmd.raw:
                     raise RuntimeError(why)
                 told, ok, say = await agents.run(a["command"], a.get("dir"))
+                self.notes.append(say)
+            elif cmd.verb == "hook":
+                if a["op"] == "add" and self.event:  # Words in a message or from an agent make no standing order.
+                    raise RuntimeError("only the user can set a hook, and this report is not from them")
+                screen = None
+                if a["op"] == "add" and agents.SCREEN.search(a["when"]):
+                    area = a["area"]
+                    screen = dict(output=self.desktop.output, area=area and [
+                        min(1, max(0, v / size)) for v, size in zip(area, (f.width, f.height) * 2)])
+                told, say = await agents.set_hook(a, self.words, self.heard, screen)
+                ok = True
                 self.notes.append(say)
             else:
                 if a["op"] == "ask":
@@ -1425,6 +1438,7 @@ class Connection:
             self.update_pad(r.get("pad", ""))
             s.overheard = standby.marked(r.get("overheard", ""))
             s.event = self.event
+            s.hook = r.get("hook") if self.event else None  # Whom this event turn may message unasked.
             s.left = self.told_left(going) if s.mode == "drive" else ""
             s.pictures = picture.sent(text, r.get("history", []))
             s.shown = self.shown and (

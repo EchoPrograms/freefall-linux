@@ -23,7 +23,7 @@ One test by hand, from `ROOT/gui`:
 With a desktop, from `ROOT/gui`. `../lab/enter.sh` starts a disposable headless Hyprland in bubblewrap with a throwaway
 home. It needs Hyprland, hyprlock, bwrap, jq and a graphics device:
 
-    for t in bar panel plugin_menu speech only_me; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
+    for t in bar panel plugin_menu local_menu speech only_me; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
     ../lab/enter.sh timeout 240 python3 ~/.local/opt/freefall/gui/test_remote.py    # without timeout it ends with 143 although it prints ok
     for t in phone draw; do setsid -w python3 test_$t.py; done
     ../lab/enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/mute_probe.py    # mute and unmute, real audio server
@@ -46,7 +46,6 @@ and lock screen:
 
     node ../lab/test_web.mjs
     ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_webapp.py
-    ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_local_menu.py
     LAB_PAM="auth required pam_exec.so quiet expose_authtok $HOME/out/check" ../lab/enter.sh python3 ~/.local/opt/freefall/lab/control_probe.py
 
 ## With a model (uses your subscription quota)
