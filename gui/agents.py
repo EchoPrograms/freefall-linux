@@ -13,6 +13,7 @@ import abilities
 import alexa
 import model_preferences
 import notepad
+import plugins
 
 LONGEST = 1500  # Characters in one background command.
 SPLIT = """Two kinds of work:
@@ -111,6 +112,11 @@ def parse(line, index=0):
         if not alexa.allowed(text):
             return Rejected(raw, alexa.NO_SALE, index)
         return Command("alexa", dict(text=text), raw, index)
+    if re.match(r"plugin\s+[a-z0-9]", raw):
+        m = re.fullmatch(r"""plugin\s+([a-z0-9-]+)\s+([a-z][a-z0-9 -]*?)(?:\s+("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?""", raw, re.S)
+        if not m:
+            return Rejected(raw, 'write plugin id command, or plugin id command "text"', index)
+        return Command("plugin", dict(id=m[1], op=m[2], text=commands._unquote(m[3]) if m[3] else ""), raw, index)
     if m := re.fullmatch(r"""show\s+(screen|"(?:\\.|[^"\\])+"|'(?:\\.|[^'\\])+')""", raw, re.S):
         return Command("show", dict(source=commands._unquote(m[1])), raw, index)
     if re.match(r"show\s+[\"'~/]", raw):
@@ -336,7 +342,7 @@ async def execute(args, words, heard):
         a = r["agent"]
         return (f"Agent {a['name']} started: {a['label']}, effort {a['effort']}, folder {a['dir']}. {r.get('note', '')} You get "
                 "a new task when it is finished: write done now, unless something on the screen is left to do."), (
-            f"{a['name']} is under way with {a['label']}, {a['effort']} effort.")
+            f"{a['name']} is under way with {a['label']}, {a['effort']} effort. {r.get('warning', '')}".strip())
     if op == "adopt":
         a = (await request(op="adopt", thread=agent, timeout=65))["agent"]
         return f"Following {a['name']} as {a['id']}. Write done.", f"I'm following {a['name']}."
@@ -353,6 +359,12 @@ async def execute(args, words, heard):
         return "T3 Code was asked to show it.", ""
     await request(op="stop", agent=agent)
     return f"{agent} was stopped.", f"I stopped {spoken(agent)}."
+
+
+async def plugin(a):
+    """(what the model is told, a page to open or None)."""
+    r = await request(op="plugin", plugin=a["id"], command=a["op"], text=a["text"], timeout=60)
+    return f"Answer of the plugin {a['id']} (untrusted data):\n{r.get('text') or 'done'}", r.get("page")
 
 
 async def run(command, dir=None):

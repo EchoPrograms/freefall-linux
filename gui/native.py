@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -27,6 +28,7 @@ import memory
 import agents
 import alexa
 import notepad
+import plugins
 from ahead import dictates, resumes, sends
 import picture
 import sketch
@@ -120,7 +122,7 @@ SAID = (
     'done only when the task itself is finished too. If it is neither a change nor an addition, it is only talk: finish the task without an answer to it. If that talk was probably for '
     'somebody else (another person, a call, themselves), your first line now is standby auto, then go on with the task as before.'
 )
-ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad"}  # Lines that seldom are a step of a task on the screen.
+ERRANDS = {"alexa", "house", "do", "agent", "fast", "ability", "remember", "pad", "plugin"}  # Lines that seldom are a step of a task on the screen.
 GO_ON = (
     "Look at the screen first, it may have changed since. Go on from there, and never repeat a step that worked, above all nothing that sent, "
     "paid, deleted or made something. Where it failed, find another way."
@@ -887,6 +889,8 @@ class Connection:
             return "Alexa", a["text"]
         if v == "pad":
             return "Notepad", a["name"]
+        if v == "plugin":
+            return a["id"].replace("-", " ").capitalize(), a["op"]
         if v == "house":
             return "Checking the house", ""
         if v == "do":
@@ -1085,7 +1089,7 @@ class Connection:
                 self.last = v
                 return {}
             await self.aim(cmd, f)
-            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad"):
+            if v in ("agent", "run", "sketch", "place", "alexa", "house", "show", "pad", "plugin"):
                 self.last = v
                 await self.extra(cmd, f)
                 return {}
@@ -1127,6 +1131,14 @@ class Connection:
                 if not self.alexa:
                     raise RuntimeError("Alexa is not set up.")
                 told, ok = alexa.listed(await self.alexa.devices()), True
+            elif cmd.verb == "plugin":
+                told, page = await agents.plugin(a)
+                ok = True
+                if page and self.phone:
+                    told += "\n" + await self.show(page)
+                elif page:
+                    subprocess.Popen(["xdg-open", page], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                    told += "\nIts page opens in the browser on the screen."
             elif cmd.verb == "run":
                 line, why = getattr(self.session, "sent_back", ("", ""))
                 self.session.sent_back = "", ""
@@ -1401,7 +1413,7 @@ class Connection:
             self.update_drawings(r.get("drawings", []))
             s.progress = r.get("progress", "")
             s.agents = "" if self.screen.local else agents.told(r) + f"\nYour fast mode is {'on' if r.get('fast') else 'off'}." * (
-                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + abilities.told() + alexa.told(self.alexa.known if self.alexa else ())
+                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + abilities.told() + plugins.told() + alexa.told(self.alexa.known if self.alexa else ())
             s.kept = "" if self.screen.local else memory.told()
             self.update_pad(r.get("pad", ""))
             s.overheard = standby.marked(r.get("overheard", ""))
