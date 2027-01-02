@@ -218,7 +218,37 @@ async def main():
             gate.request = request
             await gate.finalize(cmd, v)
         assert len(asks) == want, (request, line, el, asks)
-    native.HyprlandGate.__mro__[1].ask, s.event = before, False
+
+    # A hook event: one message to a person the user named goes out unasked, and nothing more.
+    send_it = button("Send")
+
+    async def agreed(self, cmd, verdict):  # What was asked goes out too, so the next one asks again.
+        asks.append(cmd.raw)
+        return True
+
+    native.HyprlandGate.__mro__[1].ask = agreed
+    for hook, el, title, message, want, times in (
+        (dict(to=["Maya"]), box, "Chat", None, 1, 2),  # The first goes, the second asks.
+        (dict(to=["maya"]), send_it, "Maya Lin - Signal", None, 0, 1),
+        (dict(to=["Maya"]), send_it, "Chat", ("hi", "Message Maya"), 0, 1),
+        (dict(to=["Maya"]), box | dict(title="Message Max"), "Chat", None, 1, 1),
+        (dict(to=["May"]), box, "Chat", None, 1, 1),
+        (dict(to=[]), box, "Maya", None, 1, 1),
+        (None, box, "Maya", None, 1, 1),
+        (dict(to=["Maya"]), button("Send", dialog="Pay $5 to Maya?"), "Maya", None, 1, 1),
+    ):
+        gate = native.HyprlandGate(s, get_decider("local", cfg))
+        gate.typed_in_task, s.event, s.hook, desk.el = True, True, hook, el
+        desk.focus, gate.message = dict(title=title), message
+        asks.clear()
+        for _ in range(times):
+            gate.typed_line = "I am late"
+            cmd = parse_line("press return" if el["role"] != "button" else "click 9 9", width=1280, height=800)
+            v = await gate.assess(cmd, frame, "Task: Event, not the user")
+            gate.request = "Event, not the user"
+            await gate.finalize(cmd, v)
+        assert len(asks) == want and gate.sent, (hook, el, title, asks)
+    native.HyprlandGate.__mro__[1].ask, s.event, s.hook = before, False, None
 
     # In a terminal only what cannot be undone asks, also when it is typed in two steps.
     for text, want in {

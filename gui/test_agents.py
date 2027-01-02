@@ -29,8 +29,17 @@ GOOD = {
     'plugin cyber-range start "project 100 for 3 hours"': dict(id="cyber-range", op="start", text="project 100 for 3 hours"),
     'run "ls | wc -l" dir="~/a b"': dict(command="ls | wc -l", dir="~/a b"),
     'sketch "a cat" 1 2 30 40': dict(subject="a cat", box=[1, 2, 30, 40]),
+    'hook "answer Sam" when="message from \\"Sam\\"" do="answer" repeat for=2h to="Sam"': dict(
+        op="add", name="answer Sam", when='message from "Sam"', do="answer", repeat=True, until="2h", to="Sam", area=None),
+    """hook "built" when='screen shows "Build passed"' do="deploy" area=0,0,500,250""": dict(
+        op="add", name="built", when='screen shows "Build passed"', do="deploy", repeat=False, until=None, to="",
+        area=[0, 0, 500, 250]),
+    'hook stop "answer Sam"': dict(op="stop", name="answer Sam"),
+    "hook stop all": dict(op="stop", name="all"),
 }
-BAD = ["run ls", "plugin homelab find web01; rm", 'plugin homelab find "a" "b"', "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"']
+BAD = ["run ls", "plugin homelab find web01; rm", 'plugin homelab find "a" "b"', "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"',
+       'hook "x" when="whenever" do="y"', 'hook "x" when="in 5m"', 'hook "x" when="in 5m" do="y" for=soon',
+       'hook "x" when="in 5m" do="y" area=1,2', 'hook "x" when="in 5m" do="y" now', 'hook stop "a" for=1h']
 DRAWS = {
     "Draw a tree.": "a tree",
     "can you draw me a red car please": "a red car",
@@ -47,6 +56,7 @@ async def main():
         assert parse_line(line, width=1000, height=1000).args == args, line
     for line in BAD:
         assert isinstance(parse_line(line, width=1000, height=1000), Rejected), line
+    assert agents.parse("hook it up to the printer") is None
     assert parse_line("override off", width=9, height=9).verb == "override"
     for line in ("override on", "override", "override off now"):  # Only the user's button does that.
         assert isinstance(parse_line(line, width=9, height=9), Rejected), line
@@ -73,7 +83,7 @@ async def main():
         asked.append(r)
         code = 1 if "bad" in r.get("command", "") else 0
         reply = dict(ok=False, error="no such agent") if r.get("agent") == "ghost" else dict(
-            ok=True, status="done", output="hi", code=code, agent=dict(name="Snake", label="Opus 5.6", effort="low", dir="/x"))
+            ok=True, hook=dict(name=r.get("name")), names=[r.get("hook")], status="done", output="hi", code=code, agent=dict(name="Snake", label="Opus 5.6", effort="low", dir="/x"))
         writer.write(json.dumps(dict(reply, n=r["n"])).encode() + b"\n")
         writer.close()
 
@@ -115,6 +125,23 @@ async def main():
         assert asked[-1]["model"] == "opus"
         prefs.write(prefs.AGENT, "auto")
         assert c.notes[-1] == "Snake is under way with Opus 5.6, low effort."
+        # Hooks: whom a message may reach unasked, and where to look.
+        c.event, c.words, c.heard = False, "answer sam and tell Dana Lee", "answer sam and tell dana lee"
+        c.desktop = SimpleNamespace(output="DP-1")
+        failed, told = await do("""hook "h" when='message from "Max" or screen changes' do="x" to="max, Dana Lee, Eve" area=500,0,900,250""")
+        sent = asked[-1]
+        assert not failed and "Eve" in told and sent["op"] == "hook" and sent["to"] == ["max", "Dana Lee"], sent
+        assert sent["screen"] == dict(output="DP-1", area=[0.5, 0, 0.9, 0.5]) and sent["request"] == c.words
+        assert c.notes[-1] == "I'll watch for that." and not sent["repeat"] and sent["until"] is None
+        await do('hook "t" when="in 5m" do="x"')
+        assert asked[-1]["screen"] is None
+        assert c.doing(parse_line('hook "t" when="in 5m" do="x"', width=9, height=9)) == ("Watching for", "t")
+        c.event, before = True, len(asked)
+        failed, told = await do('hook "t" when="in 5m" do="x"')
+        assert failed and "only the user can set a hook" in told and len(asked) == before
+        failed, told = await do('hook stop "t"')  # Stopping is allowed.
+        assert not failed and asked[-1] == dict(op="unhook", hook="t", n=1) and c.notes[-1] == "I stopped watching for t."
+        c.event = False
         # Closing again in a later turn is refused once.
         posted = []
 

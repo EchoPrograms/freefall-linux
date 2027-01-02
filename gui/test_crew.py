@@ -303,6 +303,30 @@ async def test_crew(tmp):
     await c.call("stop", agent="snake")
     assert crew.agents["snake-game"]["state"] == "stopped" and fake.stopped[-1] == "snake-game"
 
+    # Hooks: set over the socket, and an agent that fails fires one, kept until it is acknowledged.
+    await c.call("tell", agent="snake", text="once more")
+    r = await c.call("hook", name="Snake fails", when="agent snake-game failed", do="tell them", request="tell me")
+    assert r["ok"] and r["hook"]["id"] == "snake-fails" and crew.snapshot()["hooks"] == [r["hook"]], r
+    assert (await c.call("hook", name="later", when="in 1h", do="x"))["ok"]
+    assert "no hook" in (await c.call("unhook", hook="nothing"))["error"]
+    assert (await c.call("unhook", hook="later"))["names"] == ["later"]
+    assert not (await c.call("hook", name="bad", when="sometimes", do="x"))["ok"]
+    fake.on["snake-game"](dict(kind="state", state="failed", text="It broke."))
+    e = await c.event("hook")
+    assert e["hook"]["do"] == "tell them" and e["hook"]["request"] == "tell me" and e["hook"]["messages"] is False
+    assert "It broke." in e["why"][0] and e["id"] in crew.events and not crew.snapshot()["hooks"]
+    await c.call("hook", name="kept", when="in 1h", do="x")
+    done.set()
+    await task
+    assert crew.watching.cancelled()
+    crew, done, task = await boot()
+    c = await Client().open(sock)
+    await c.call("watch")
+    assert (await c.event("hook"))["id"] == e["id"] and crew.snapshot()["hooks"][0]["id"] == "kept"
+    await c.call("ack", id=e["id"])
+    assert e["id"] not in crew.events
+    await c.call("unhook", hook="all")
+
     # Limits.
     async def full():
         return await reading(99)
