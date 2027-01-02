@@ -18,7 +18,7 @@ publishers, and their licences apply to you.
 | NumPy | 2.5.5 | BSD-3-Clause and others | https://numpy.org |
 | phonemizer | 3.6.0 | GPL-3.0-or-later | https://pypi.org/project/phonemizer/ |
 | espeakng-loader (carries eSpeak NG) | 0.2.4 | eSpeak NG is GPL-3.0-or-later | https://pypi.org/project/espeakng-loader/ |
-| Other Python packages: attrs, cloudpickle, dlinfo, flatbuffers, joblib, packaging, protobuf, typing_extensions | pinned in `install.sh` | MIT, BSD, Apache-2.0 or PSF | https://pypi.org |
+| Other Python packages: attrs, cloudpickle, dlinfo, flatbuffers, joblib, ml_dtypes, onnx, packaging, protobuf, typing_extensions | pinned in `install.sh` | MIT, BSD, Apache-2.0 or PSF | https://pypi.org |
 | Android SDK platform 36 and build tools 36 (only to build the app) | r02, r36 | Android SDK License | https://developer.android.com/studio/terms |
 | aioamazondevices (only if you set up Alexa; the app's `Alexa.java` holds a port of its sign-in and requests) | 18.6.0 | Apache-2.0 | https://pypi.org/project/aioamazondevices/ |
 
