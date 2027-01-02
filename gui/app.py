@@ -156,6 +156,7 @@ PER_WORD, MIN_READ, AFTER_READ, QUESTION = 0.35, 5, 3, 30
 LINGER = 4
 HOLD = 1.5  # For the rest of a sentence that cannot have ended.
 TICK = 0.2
+UNUSED = 60  # Seconds without speaking, after which the voice may have been swapped out.
 IDLE = 20  # Seconds without a request or work, then it goes on standby.
 STILL_READING = 1.5  # Seconds after learning in which speech is still the text being read aloud.
 DICTATING = "Say “send it” when it's ready."
@@ -231,6 +232,7 @@ class Guide:
         self.voice = self.reader = self.speech = self.echo = self.worker = None
         self.mouth = None
         self.talking = threading.Lock()  # One request to the mouth at a time.
+        self.voiced = time.monotonic()  # When the mouth last worked.
         self.warming = False
         self.answered = self.spoken = ""
         self.reading = None
@@ -1574,6 +1576,7 @@ class Guide:
     def wake(self, text=""):
         self.clear_judge()
         self.standby = self.slept = False
+        self.stir()
         if text:
             # Within a dictation the name tells that this is no part of the message.
             self.event(self.voice, {"text": text if self.dictating else request(text), "judged": True})
@@ -1999,6 +2002,7 @@ class Guide:
         elif "speaking" in ev:
             self.partial = ev["speaking"]
             if self.partial:
+                self.stir()
                 self.hold_off()  # Wait for the end of this sentence.
                 if self.acting or self.dictating:
                     # Let the speaker be heard. What they say decides the rest.
@@ -2326,6 +2330,27 @@ class Guide:
             self.mouth = launch([VOICE, HERE / "speak.py"], log="voice", stdin=sp.PIPE, stdout=sp.PIPE)
         return self.mouth
 
+    def utter(self, mouth, voice, piece, speed):
+        """The sound of a piece. None if the voice has stopped. The caller holds self.talking."""
+        mouth.stdin.write(json.dumps([voice, piece, speed]).encode() + b"\n")
+        mouth.stdin.flush()
+        size = mouth.stdout.read(4)
+        self.voiced = time.monotonic()
+        return mouth.stdout.read(int.from_bytes(size, "little")) if len(size) == 4 else None
+
+    def stir(self):
+        """An idle voice gets swapped to disk, and reading it back takes over a second. Do that while the user still speaks."""
+        if not self.tts or time.monotonic() - self.voiced < UNUSED:
+            return
+        self.voiced = time.monotonic()
+        mouth, voice = self.ensure_mouth(), VOICES[self.speaker][0]
+
+        def work():
+            with suppress(OSError, ValueError), self.talking:
+                self.utter(mouth, voice, "Ready.", 1.0)  # Never played.
+
+        background(work)
+
     def say(self, text):
         self.stop_speech()
         if self.learning:  # It would be recorded as the user's voice.
@@ -2348,13 +2373,10 @@ class Guide:
                         if p.poll() is not None:  # Interrupted.
                             break
                         percent = self.remote.speech_speed if phone else self.details.speech_speed
-                        mouth.stdin.write(json.dumps([voice, piece, percent / 100]).encode() + b"\n")
-                        mouth.stdin.flush()
-                        size = mouth.stdout.read(4)
-                        if len(size) < 4:
+                        pcm = self.utter(mouth, voice, piece, percent / 100)
+                        if pcm is None:
                             GLib.idle_add(self.report_error, "The voice stopped working.", "voice")
                             break
-                        pcm = mouth.stdout.read(int.from_bytes(size, "little"))
                     p.stdin.write(pcm)
                     p.stdin.flush()
             except OSError:
