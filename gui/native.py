@@ -1400,9 +1400,10 @@ class Connection:
             s.talk = "\n\n".join(filter(None, (talk, "" if self.screen.local or r.get("overheard") else standby.offered(self.around))))
             self.update_drawings(r.get("drawings", []))
             s.progress = r.get("progress", "")
-            s.agents = "" if self.screen.local else agents.told(r) + f"\nYour fast mode is {'on' if r.get('fast') else 'off'}." * (
-                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + abilities.told() + alexa.told(self.alexa.known if self.alexa else ())
-            s.kept = "" if self.screen.local else memory.told()
+            s.agents = "" if self.screen.local else transcript.standing(agents.told(r)) + f"\nYour fast mode is {'on' if r.get('fast') else 'off'}." * (
+                not self.provider.name.startswith("claude-cli:")) + agents.OVERRIDE * self.override + "\n" + transcript.standing(
+                abilities.told() + alexa.told(self.alexa.known if self.alexa else ()))
+            s.kept = "" if self.screen.local else transcript.standing(memory.told())
             self.update_pad(r.get("pad", ""))
             s.overheard = standby.marked(r.get("overheard", ""))
             s.event = self.event
