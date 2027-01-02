@@ -26,7 +26,7 @@ and to the phone daemon over `phone.sock` there.
 | Skills | `abilities.py`, `shortcuts.py`, `memory.py`, `transcript.py` (the conversation), `notepad.py`, `alexa.py`, `sketch.py`, `picture.py`, `textmark.py` (words on screen), `shell.py` (background commands) |
 | Safety | `permission.py` (what asks first), with Freefall's gate |
 | Plugins | `plugins.py` (host and sandbox, run by the crew), `plugin_menu.py` (in the bar), `plugins/` (those that come with it) |
-| Agents | `crew.py`, `workers.py` (Codex, Claude Code), `t3.py` (T3 Code), `agents.py` (the commands the model gives) |
+| Agents | `crew.py`, `workers.py` (Codex, Claude Code), `t3.py` (T3 Code), `agents.py` (the commands the model gives), `hooks.py` (waiting for something) |
 | Phone | `phone.py` (daemon), `remote.py` (inside the bar) |
 | Phone without the computer | in `phone/android/src`: `Local.java` (the agent and its tools), `Codex.java` (sign-in and model), `Alexa.java`, `Voice.java` (Android's speech), `Store.java` (notes, memories, waiting requests), `Deliver.java` (hands them over with the app closed) |
 | Web app | `web.py` (HTTPS and WebSocket), `control.py` (mouse and keyboard), `webapp.py` (the bar's menu) |
