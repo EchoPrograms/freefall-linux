@@ -55,8 +55,10 @@ def own_certificate(cert, key, name, ip):
     names = [x509.DNSName(n) for n in dict.fromkeys((name, name.split(".")[0])) if n] + [x509.IPAddress(ipaddress.ip_address(ip))]
     try:
         old = x509.load_pem_x509_certificate(cert.read_bytes())
+        # cryptography before 42, as in Ubuntu 24.04, has only the one without a time zone.
+        ends = getattr(old, "not_valid_after_utc", None) or old.not_valid_after.replace(tzinfo=datetime.timezone.utc)
         if list(old.extensions.get_extension_for_class(x509.SubjectAlternativeName).value) == names \
-                and old.not_valid_after_utc > now + datetime.timedelta(days=30) and key.exists():
+                and ends > now + datetime.timedelta(days=30) and key.exists():
             return
     except (OSError, ValueError, x509.ExtensionNotFound):
         pass
