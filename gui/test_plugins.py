@@ -185,6 +185,16 @@ def plans(claude, codex, history=(), busy=None, **more):
                 models={k: dict(provider=m[1], label=m[2], cost=m[3]) for k, m in usage.MODELS.items()}, effort="medium", named=None, **more)
 
 
+def test_due():
+    add("clock", "def tick(d, s, m): return {}", hooks=["tick"], every=1, commands={})
+    P.set_on("clock", True)
+    host = P.Host(home / "state")
+    assert [p.id for p in host.due()] == ["clock"] and not host.due()
+    host.look = 0
+    assert not host.due()  # Not again within its minute.
+    assert "Homelab (" in P.told() and "plugin homelab" not in P.told()
+
+
 async def test_planner():
     planner = P.find("task-planner")
     assert planner.on and planner.bundled and not planner.problem
