@@ -71,14 +71,17 @@ def samples(data):
 
 
 class Speech:
-    def __init__(self, stt, executor):
-        self.stt = stt
+    def __init__(self, stt, frugal, executor):
+        self.stt, self.frugal = stt, frugal
+        self.resting = False
         self.executor = executor
 
     async def transcribe(self, pcm, rate):
+        # On standby nobody waits for the words, and all talk in the room is recognised.
+        stt = self.frugal if self.resting else self.stt
         # Serialise partial and final jobs even if a partial is cancelled.
         return await asyncio.get_running_loop().run_in_executor(
-            self.executor, lambda: self.stt.run(samples(pcm)).text.strip()
+            self.executor, lambda: stt.run(samples(pcm)).text.strip()
         )
 
 
@@ -102,7 +105,7 @@ class LiveVoice(VoicePipeline):
 
     def standby(self, on):
         """Only the name and finished sentences count then, so each one is recognised once."""
-        self.resting = on
+        self.resting = self.stt.resting = on
         self.early = not on
         self.partial_every_s = float("inf") if on else self.pace
 
@@ -256,6 +259,7 @@ async def main():
     with (
         transcribe_cpp.Model(path, backend="cpu") as model,
         model.session(n_threads=8) as session,
+        model.session(n_threads=2) as frugal,  # Half the processor time of 8, for 60 ms more.
         transcribe_cpp.Model(root / "silero.gguf", backend="cpu") as detector,
         detector.vad_session(n_threads=1) as vad,
         detector.vad_session(n_threads=1) as room,
@@ -264,7 +268,7 @@ async def main():
         # Only Drive needs periodic recognition, to start steps mid-sentence.
         # Early recognition still runs inside pauses and can supply a local draft.
         pipe = LiveVoice(
-            Speech(session, pool),
+            Speech(session, frugal, pool),
             None,
             early=True,
             partial_every_s=LiveVoice.pace,
