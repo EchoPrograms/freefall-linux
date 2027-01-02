@@ -150,7 +150,7 @@ def command(data, settings, state):
     n = state.get("n", 0) + 1
     return {"text": str(data["fetched"]), "state": {"n": n}, "show": True, "page": {"title": "<script>x</script>", "parts": [
         {"table": {"head": ["a"], "rows": [[{"text": "in", "url": settings["base"] + "/x"}], [{"text": "out", "url": "https://evil.example/?q=1"}], [{"text": "js", "url": "javascript:x"}]]}},
-        {"bars": [{"label": "b", "max": 4, "text": str(n), "values": [[1, "good"], [9, "x\\" onload"]]}]}]}}
+        {"bars": [{"label": "b", "max": 4, "text": 0, "values": [[1, "good"], [9, "x\\" onload"]]}]}]}}
 """, settings=dict(base=dict(label="Address", default="")), secrets=dict(token="key"),
             fetch=dict(data=dict(url="{base}/data"), away=dict(url="{base}/away"), locked=dict(url="{base}/locked", secret="token")))
     P.set_on("reader", True)
@@ -164,7 +164,7 @@ def command(data, settings, state):
     r = await host.command("reader", "try")
     assert "'/data'" in r["text"] and "302" in r["text"] and "only sent over https" in r["text"] and "hush" not in r["text"], r
     shown = Path(r["page"]).read_text()
-    assert "<script>" not in shown and "evil.example" not in shown and "javascript:" not in shown and "onload" not in shown and f'href="http://127.0.0.1:{PORT}/x"' in shown
+    assert "<script>" not in shown and "evil.example" not in shown and "javascript:" not in shown and "onload" not in shown and "<span>0</span>" in shown and f'href="http://127.0.0.1:{PORT}/x"' in shown
     assert json.loads((home / "state/plugins/reader.json").read_text()) == dict(n=2)
     assert P.get(P.find("reader"), "data") == dict(data=dict(path="/data", auth=None))
     try:

@@ -23,10 +23,12 @@ GOOD = {
     'agent tell Snake game "make it blue"': dict(op="tell", agent="Snake game", text="make it blue"),
     'agent ask Snake "which file?"': dict(op="ask", agent="Snake", text="which file?"),
     "agent open all": dict(op="open", agent="all"),
+    "plugin homelab alerts": dict(id="homelab", op="alerts", text=""),
+    'plugin cyber-range start "project 100 for 3 hours"': dict(id="cyber-range", op="start", text="project 100 for 3 hours"),
     'run "ls | wc -l" dir="~/a b"': dict(command="ls | wc -l", dir="~/a b"),
     'sketch "a cat" 1 2 30 40': dict(subject="a cat", box=[1, 2, 30, 40]),
 }
-BAD = ["run ls", "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"']
+BAD = ["run ls", "plugin homelab find web01; rm", 'plugin homelab find "a" "b"', "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"']
 DRAWS = {
     "Draw a tree.": "a tree",
     "can you draw me a red car please": "a red car",

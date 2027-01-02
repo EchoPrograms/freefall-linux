@@ -63,7 +63,7 @@ def need(ok, why):
 
 def line(text, most):
     """One line of plain text, without characters that reorder or hide others."""
-    text = "".join(c if c.isprintable() else " " for c in str(text or ""))
+    text = "".join(c if c.isprintable() else " " for c in str("" if text is None else text))
     return " ".join(text.split())[:most]
 
 
@@ -147,7 +147,7 @@ class Plugin:
         m, out = self.manifest, []
         out += ["sees what is left of your plans and how fast they are used"] * bool({"usage", "plan"} & set(m["hooks"]))
         out += ["chooses the model of new tasks"] * ("plan" in m["hooks"])
-        out += [f"runs every {m['every']} min and can speak up"] * ("tick" in m["hooks"])
+        out += [f"runs every {m.get('every')} min and can speak up"] * ("tick" in m["hooks"])
         out += [f"adds the commands {', '.join(m['commands'])}"] * bool(m["commands"])
         out += [f"reads {f['url']}" + (f" with your {m['secrets'][f['secret']]}" if "secret" in f else "") for f in m["fetch"].values()]
         out += [f"adds the instant command “{k}”: {a['do']}" for k, a in m["abilities"].items()]
@@ -473,7 +473,8 @@ class Host:
                 memory = {}
             if function in ("tick", "command") and p.manifest["fetch"]:
                 data = dict(data, fetched=await self.fetched(p))
-            data = dict(data, now=time.time(), clock=time.strftime("%A %Y-%m-%d %H:%M %z"))
+            # So that two plugins on one subject can share the work.
+            data = dict(data, plugins=[o.id for o in active()], now=time.time(), clock=time.strftime("%A %Y-%m-%d %H:%M %z"))
             r = await run(p, function, data, p.settings, memory)
             if isinstance(r.get("state"), dict) and r["state"] != memory:
                 write_json(kept, r["state"])
