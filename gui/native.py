@@ -156,7 +156,8 @@ DRIVE = [
     (
         "inspect X Y W H           (zoom into a region; you get it next turn)",
         "inspect X Y W H           (zoom into a region and get the full text of the window in front, also "
-        "what is scrolled out of view; you get both next turn)",
+        "what is scrolled out of view; you get both next turn)\n"
+        "copy X Y W H              (copies that part of the screenshot to the clipboard as a picture)",
     ),
     (
         "(the whole task is complete)",
@@ -191,6 +192,7 @@ DRIVE = [
     (
         "erase @id | clear                         (remove a named drawing, or all)\n",
         "erase @id | clear                         (remove a named drawing, or all)\n"
+        "                                          (box, circle, ellipse, arrow, step and label take @id to name them and color=red or color=#RRGGBB at the end)\n"
         "hide                                      (take your written text off the screen)\n",
     ),
     (
@@ -237,14 +239,14 @@ PLACES = (
 )
 if "--local" not in sys.argv:  # Too long for Qwen.
     assert _ANSWER in prompt.GUIDE_PROMPT and _KEEP + "\n" in prompt._PROMPTS[PLATFORM]
-    prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES)
+    prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES) + agents.ABOUT
     prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(_KEEP + "\n", _KEEP + "\n" + PLACES)
     _SHOWN = 'answer "..." is shown on screen and read aloud.'
     assert _SHOWN in prompt._PROMPTS[PLATFORM]
     prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(
         _SHOWN, _SHOWN + ' Asked about something that is on the screen ("what is this", "what does that mean"), give the box of that before the text, like answer 200 310 180 24 "...". In all other answers no numbers.'
     )
-    for place, more in (("Commands (coordinates are pixels", agents.SPLIT), ("\nHow to work:\n", agents.PROMPT)):
+    for place, more in (("Commands (coordinates are pixels", agents.SPLIT), ("\nHow to work:\n", agents.PROMPT + agents.ABOUT)):
         assert place in prompt._PROMPTS[PLATFORM], place
         prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(place, more + place, 1)
 

@@ -479,6 +479,18 @@ case("pixels-read", 11, "Why did the sync fail?", says("disk", longest=20), star
 case("fast-mode", 11, "I want you to answer quicker, can you switch on that faster mode of yours", lambda w: need(w["fast"] is True, f"fast {w['fast']}"))
 
 
+def copied(w):
+    """The clipboard holds a picture of a quarter of the screenshot (1280x800 in the lab)."""
+    png = sp.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5).stdout
+    size = Image.open(io.BytesIO(png)).size if png else (0, 0)
+    return need(0.4 < size[0] / 1280 < 0.6 and 0.4 < size[1] / 800 < 0.6, f"copied {size}")
+
+
+case("copy-region", 1, "Copy the top left quarter of the screen to the clipboard as a picture", copied, start=firefox("shop.html", "Mug Shop"))
+case("about-voice", 1, "Can you talk with a man's voice?", says("Michael|Puck|George"))
+case("about-phone", 1, "Is there a way to use you when I'm not at my computer?", says("phone|app|browser"))
+
+
 if __name__ == "__main__":  # The marking helpers, without the lab.
     def world(*ink):
         rects = {"one": [[300, 150, 60, 18, "new"], [600, 150, 90, 18, "old"]], "two": [[900, 300, 600, 18, "s"], [300, 324, 200, 18, "s"]],
