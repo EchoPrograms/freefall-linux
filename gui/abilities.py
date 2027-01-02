@@ -21,6 +21,7 @@ from name import CALL
 
 import alexa
 import compositor
+import plugins
 from ahead import HOLD, informational, steps
 from standby import ASKS
 
@@ -143,6 +144,12 @@ def learned(*, writing=False):
         return {}
 
 
+def known():
+    """What they taught, and what their plugins bring. Their own goes first."""
+    given = {k: v for k, v in plugins.abilities().items() if not problem(k, v["when"], v["do"])}
+    return {**given, **learned()}
+
+
 def problem(name, when, do):
     """Why this cannot be learned, or None."""
     if name in BASE or name in (LIGHTS, MUSIC):
@@ -236,7 +243,7 @@ def exact(text):
         return resolve(key, "alexa " + called(text))
     if not simple(key):
         return
-    saved = learned()
+    saved = known()
     entry = saved.get(key)
     if not entry:
         order = re.sub(r"^(?:(?:please|can you|could you|would you|will you)[, ]+)+", "", key)
@@ -323,7 +330,7 @@ class Abilities:
 
     async def pick(self, text):
         """(name, what it does), or None."""
-        mine = {k: v for k, v in learned().items() if not v["when"].startswith("say: ")}
+        mine = {k: v for k, v in known().items() if not v["when"].startswith("say: ")}
         when = {**{k: v[0] for k, v in BASE.items() if k not in PLANNED}, **{k: v["when"] for k, v in mine.items()}}
         if alexa.ready():
             when[LIGHTS] = LIGHTS_WHEN

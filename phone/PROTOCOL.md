@@ -111,6 +111,13 @@ device) and the token. `key` is the public half of an EC P-256 key in the Androi
           next window, fullscreen, brightness up, brightness down. Not while locked
     {"op":"say","text":"...","stay":true}       typed on the control pad: voice and microphone stay at the laptop
     {"op":"notes","on":true}       the notepad is visible, on:false when it goes away. Off at the start
+    {"op":"kept","on":true}        this phone keeps a copy of notes and memories: tell them now and whenever they change. Off at the start.
+          This, keep and later: only after "bar" up:true
+    {"op":"keep","id":"c1","note":"Shopping","was":"milk","text":"milk, eggs"}     a note that was changed on the phone.
+          was null: it is new there. text null: deleted there. Answered by keeps
+    {"op":"keep","id":"c2","memory":true,"was":null,"text":"The bike code is blue"}       the same for a memory
+    {"op":"later","stay":false,"items":[{"id":"q1","text":"Start an agent that ..."}]}    requests to carry out now, in this order (at most 20
+          waiting, text at most 2000 characters). stay:true: voice and microphone stay where they are, unless the laptop is locked
     A frames
 
 sound, say and mic may include speechSpeed (integer percent, 75 to 200 in steps of 5, default 100).
@@ -136,6 +143,10 @@ mic on:true and say also bring the voice to the phone when it is at the laptop (
           What the user sent with pictures has one line "Picture from the user: <path>" for each at its end
     {"ev":"notes","items":[{"name":"Mail to Bo","text":"Hi Bo,..."}]}      only while asked for, whenever it changes. All notes, the last one
           changed first. Empty while the laptop is locked
+    {"ev":"kept","notes":[{"name":"Shopping","text":"milk"}],"memories":["The bike code is blue"]}     all of it, last changed
+          note first. Only while asked for, when it changes, never while the laptop is locked
+    {"ev":"keeps","id":"c1","error":""}       that change is in. error: one sentence, it is not
+    {"ev":"later","id":"q1"}                  that request was started (now or on an earlier connection). The phone drops it
     {"ev":"companion","status":"Listening","mic":true,"standby":false,"sound":true,"volume":40,"muted":false,"playing":"Song · Band","plays":true}
           only in companion mode, whenever it changes: the laptop itself, while state is about the phone. The last four are left out while unknown
     {"ev":"plans","items":[{"name":"Codex","fiveHour":70,"week":null,"text":"..."}]}       only in companion mode: what is left of both, as in usage
@@ -155,6 +166,15 @@ mic on:true and say also bring the voice to the phone when it is at the laptop (
     B {"kind":"stage","mime":"image/webp","part":"back"}        what lies under the marks: a picture of the laptop screen
     B {"kind":"stage","mime":"image/webp","part":"ink"}         the drawings, marks and placed pictures, transparent elsewhere. Same ratio as back. Replaces the last one
     {"ev":"stage","back":true,"ink":true}                       which parts are shown now. Both false: the stage is empty and goes away
+
+Every keep and later may come twice (an ack was lost) and then changes nothing and is acknowledged again.
+
+A note changed on both sides: none is lost. The phone's goes to a note "<name> phone" ("<name> phone 2", ...). Deleted on one side and
+changed on the other: the changed text stays.
+
+Requests for later run one at a time, each as if it had been typed on the phone, so that all the usual rules and questions apply. The next
+one waits until the bar is idle. Its id is stored on disk before it starts, so that no request ever runs twice. Those still waiting when
+the connection ends are forgotten: the phone sends them again.
 
 Files: `text/markdown` comes ready made as `text/html` with the original name. Everything readable comes as `text/plain` (UTF-8), `text/html`
 (no scripts, no network), `image/*` or `application/pdf`. Anything else can only be saved or shared from the viewer.

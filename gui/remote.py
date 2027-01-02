@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import subprocess as sp
+import tempfile
 import threading
 import time
 from contextlib import suppress
@@ -26,6 +27,7 @@ from gi.repository import GLib
 
 import compositor
 import laptop_screen
+import memory
 import notepad
 from details import PLANS, remaining
 from lockscreen import locked
@@ -40,6 +42,7 @@ PACE = 300_000  # Bytes a second for a drawing while it grows: the phone may be 
 AHEAD = 0.8  # Seconds of speech that the phone gets before they are due.
 PICTURES, KEPT = 4, 50  # Of one message, and on the disk.
 RATE = 24000
+WAITING, STARTED = 20, 200  # Requests for later: waiting at most, and ids remembered.
 
 
 # The buttons of the control pad. As in abilities.py, which needs the bundled Python and the bar has the system's.
@@ -98,6 +101,11 @@ def viewable(path, name):
     return dict(kind="file", mime=mime, name=name), data
 
 
+def state_folder():
+    """What outlives a reboot, unlike the bar's own folder in XDG_RUNTIME_DIR."""
+    return Path(os.environ.get("FREEFALL_STATE") or Path.home() / ".local/state/freefall")
+
+
 def picture(data):
     """A picture from the phone, kept as a JPEG of our own without its metadata. None if it is not one."""
     from PIL import Image, ImageOps
@@ -112,7 +120,7 @@ def picture(data):
             image = ImageOps.exif_transpose(image).convert("RGB")
         image.thumbnail((2048, 2048))
         image.info.clear()
-        folder = Path(os.environ.get("FREEFALL_STATE") or Path.home() / ".local/state/freefall") / "pictures"
+        folder = state_folder() / "pictures"
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = folder / f"phone-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}.jpg"
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
@@ -122,6 +130,89 @@ def picture(data):
         return path
     except Exception:  # Whatever a decoder makes of bytes from outside.
         return None
+
+
+def keep_note(name, was, text):
+    """A note as it was changed on the phone. Nothing that either side wrote is lost. Returns the name and text written, or None."""
+    saved = notepad.notes()
+    now = saved.get(notepad.find(name))
+    if now == text:
+        return None
+    if now == was:
+        return notepad.change(name, "delete" if text is None else "write", text or "")
+    if text is None:  # Deleted there, changed here: the change stays.
+        return None
+    if now is None:
+        return notepad.change(name, "write", text)
+    number = 1
+    while True:
+        end = " phone" if number == 1 else f" phone {number}"
+        copy = name[: 40 - len(end)].rstrip() + end
+        there = saved.get(notepad.find(copy))
+        if there is None:
+            return notepad.change(copy, "write", text)
+        if there == text:  # Sent again.
+            return None
+        number += 1
+
+
+def keep_memory(was, text):
+    """A memory as it was changed on the phone, found by its text."""
+    was, text = (None if t is None else " ".join(t.split()) for t in (was, text))
+    numbers = {" ".join(v.split()): n for n, v in memory.kept().items()}
+    if text is not None and text in numbers:
+        if was != text and was in numbers:
+            memory.change(numbers[was])
+    elif was in numbers:
+        memory.change(numbers[was], text)
+    elif text is not None:
+        memory.change(None, text)
+
+
+def keep_change(r):
+    """Applies a "keep". Returns why not, "" when it is in, and the note that was written, if any."""
+    was, text = r.get("was"), r.get("text")
+    is_memory = r.get("memory") is True
+    if not all(t is None or isinstance(t, str) for t in (was, text)) or not (is_memory or isinstance(r.get("note"), str)):
+        return "That change could not be read.", None
+    try:
+        if is_memory:
+            keep_memory(was, text)
+            return "", None
+        was, text = (None if t is None else t.replace("\r\n", "\n").replace("\r", "\n") for t in (was, text))  # As read back.
+        return "", keep_note(r["note"], was, text)
+    except (OSError, ValueError) as exc:
+        why = str(exc)
+        return why[:1].upper() + why[1:] + ".", None
+
+
+def kept():
+    """All notes, the last one changed first, and all memories."""
+    return dict(notes=[dict(name=name, text=text) for name, text in reversed(notepad.notes().items())],
+                memories=list(memory.kept().values()))
+
+
+def started_ids():
+    """Of the requests for later that were started. A damaged file raises: better none than one twice."""
+    try:
+        ids = json.loads((state_folder() / "later.json").read_text())
+    except FileNotFoundError:
+        return []
+    if not isinstance(ids, list):
+        raise ValueError("later.json is damaged")
+    return ids
+
+
+def mark_started(key):
+    ids = [*started_ids(), key][-STARTED:]
+    folder = state_folder()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=folder)  # 0600
+    with os.fdopen(fd, "w") as file:
+        json.dump(ids, file)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(temp, folder / "later.json")
 
 
 def sp_run(cmd):
@@ -179,6 +270,8 @@ class Remote:
         self.speech_speed = 100
         self.tts = True  # Whether the phone speaks.
         self.noting = False  # The phone shows the notepad.
+        self.keeping = False  # The phone keeps a copy of notes and memories.
+        self.later = []  # Requests from the phone that wait until the bar is idle.
         self.companion = False  # It is a control pad: voice and microphone are at the laptop.
         self.folded = False  # The bar went to the side for that.
         self.sounds = {}
@@ -236,7 +329,8 @@ class Remote:
         self.locked = locked()
         self.screen = laptop_screen.visible()
         self.checked = time.monotonic()
-        self.noting = self.companion = False
+        self.noting = self.companion = self.keeping = False
+        self.later, self.kept_at = [], 0
         self.listing, self.opened = False, ""  # What of the tasks the phone looks at.
         self.pictures = []  # Those of the message that comes next. None: one that could not be read.
         self.speech_speed = 100
@@ -293,7 +387,8 @@ class Remote:
         if link is None or link is not self.link:
             return False
         self.link = None
-        self.noting = self.companion = False
+        self.noting = self.companion = self.keeping = False
+        self.later = []  # The phone sends them again.
         if self.folded:  # It may only have lost the network.
             GLib.timeout_add_seconds(GRACE, self.unfold)
         with suppress(OSError):
@@ -420,6 +515,20 @@ class Remote:
                 self.opened = r["id"] if isinstance(r.get("id"), str) else ""
             self.sent.pop(op, None)  # Asked again: told again.
             return False
+        if op == "kept":
+            self.keeping, self.kept_at = on, 0
+            self.sent.pop("kept", None)
+            return False
+        if op == "keep":
+            error, note = keep_change(r)
+            if note:
+                bar.pad.edit(*note)  # Only if the box shows this one.
+            self.sent.pop("keeps", None)
+            self.tell(ev="keeps", id=r["id"] if isinstance(r.get("id"), str) else "", error=error)
+            return False
+        if op == "later":
+            self.queue(r)
+            return False
         if op in ("sound", "say", "mic"):
             speed = r.get("speechSpeed")
             if isinstance(speed, int) and speed in range(75, 201, 5):
@@ -486,6 +595,48 @@ class Remote:
         bar.active = time.monotonic()
         bar.refresh()
         return False
+
+    def queue(self, r):
+        """Requests that were made while the laptop was away."""
+        items, stay = r.get("items"), r.get("stay") is True
+        for item in items if isinstance(items, list) else [None]:
+            key, text = (item.get("id"), item.get("text")) if isinstance(item, dict) else (None, None)
+            if not (isinstance(key, str) and 0 < len(key) <= 64 and isinstance(text, str) and text.strip() and len(text) <= 2000):
+                self.error("A waiting request could not be read.")
+                continue
+            try:
+                done = key in started_ids()
+            except (OSError, ValueError):
+                return self.error("The waiting requests could not be checked, so none was started.")
+            if done:
+                self.acknowledge(key)
+            elif len(self.later) < WAITING and key not in [k for k, _, _ in self.later]:
+                self.later.append((key, text.strip(), stay))
+
+    def acknowledge(self, key):
+        self.sent.pop("later", None)
+        self.tell(ev="later", id=key)
+
+    def start_later(self):
+        """The next request, once the bar is idle and nobody is speaking."""
+        bar = self.bar
+        if not self.later or bar.pending or bar.acting or bar.speech or bar.confirmation or bar.dictating or bar.partial or bar.held or bar.judging:
+            return
+        key, text, stay = self.later.pop(0)
+        try:
+            mark_started(key)  # First, so that it never runs twice.
+        except (OSError, ValueError):
+            self.later = []  # Not out of their order.
+            return self.error("A waiting request could not be saved, so it was not started.")
+        self.locked = locked()
+        if not stay or self.locked:  # Locked: only on the phone does "blind" guard the lock screen.
+            self.to_phone()
+        self.heard(text, True)
+        bar.accepted = True
+        bar.ask(text)
+        self.acknowledge(key)
+        bar.active = time.monotonic()
+        bar.refresh()
 
     def switch(self, action):
         """The laptop's own screen. It takes a moment, so not on the main loop."""
@@ -618,6 +769,10 @@ class Remote:
                 bar.crew.request({"op": "usage"}, bar.got_usage)
         if self.noting:
             self.tell(ev="notes", items=self.notes())
+        if self.keeping and not self.locked and now - self.kept_at >= 1:
+            self.kept_at = now
+            with suppress(OSError, ValueError):
+                self.tell(ev="kept", **kept())
         self.tell(ev="models", **bar.model_options())
         self.tell(ev="usage", fiveHour=bar.left.get("5h"), week=bar.left.get("week"), text=bar.left_text)
         written = bar.ink.written
@@ -644,6 +799,7 @@ class Remote:
         if bar.confirmation:
             self.tell(ev="ask", id=self.question(), text=bar.summary)
         self.stage(now)
+        self.start_later()
         return True
 
     def stage(self, now):

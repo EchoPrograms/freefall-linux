@@ -117,6 +117,7 @@ window {background-color: transparent;}
 #panel #details button.voice {min-height:27px; border-radius:8px; background:#2a2d36;}
 #panel #details button.voice:hover {background:#343844;}
 #panel #details button.voice:disabled {background:none;}
+#panel #details flowboxchild {padding:0;}
 #panel #details switch {border:1px solid #555965; border-radius:14px; background:#262932; box-shadow:none;}
 #panel #details switch:checked {background:#50332b; border-color:#ff9c73;}
 #panel #details switch:disabled {background:none; border-color:#444650;}

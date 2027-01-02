@@ -53,6 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu python3-cryptography
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # or no sandbox for plugins
       - name: Install and test
         run: |
           export FREEFALL_CACHE="$HOME/.cache/freefall-linux"

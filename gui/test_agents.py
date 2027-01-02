@@ -6,6 +6,7 @@ Run: ../squashfs-root/python/bin/python3 -I test_agents.py
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -13,9 +14,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents
+import fastvoice
 import guide
 import native
-from freefall.commands import Rejected, parse_line
+from freefall.commands import ELEMENT_VERBS, MUTATING, Rejected, parse_line
 
 GOOD = {
     'agent start "Snake" "write \\"snake\\" now" model=opus effort=high then="open it"': dict(
@@ -23,10 +25,12 @@ GOOD = {
     'agent tell Snake game "make it blue"': dict(op="tell", agent="Snake game", text="make it blue"),
     'agent ask Snake "which file?"': dict(op="ask", agent="Snake", text="which file?"),
     "agent open all": dict(op="open", agent="all"),
+    "plugin homelab alerts": dict(id="homelab", op="alerts", text=""),
+    'plugin cyber-range start "project 100 for 3 hours"': dict(id="cyber-range", op="start", text="project 100 for 3 hours"),
     'run "ls | wc -l" dir="~/a b"': dict(command="ls | wc -l", dir="~/a b"),
     'sketch "a cat" 1 2 30 40': dict(subject="a cat", box=[1, 2, 30, 40]),
 }
-BAD = ["run ls", "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"']
+BAD = ["run ls", "plugin homelab find web01; rm", 'plugin homelab find "a" "b"', "agent start is confirmed already, so I'm done here.", "agent dance x", 'run "ls" now=1', 'sketch "a cat" 1 2', 'agent tell x "open', 'run "' + "x" * 2000 + '"']
 DRAWS = {
     "Draw a tree.": "a tree",
     "can you draw me a red car please": "a red car",
@@ -49,6 +53,18 @@ async def main():
     for text, subject in DRAWS.items():
         assert guide.drawing(text) == subject, text
     assert guide.drawing("draw a box around it on the screen", local=True)
+
+    # What the program can do but the prompt leaves out, the model does not know it has.
+    drive = native.prompt._PROMPTS[native.PLATFORM]
+    lines = MUTATING - ELEMENT_VERBS | native.ERRANDS - {"alexa", "house", "plugin"} | {  # Those: alexa.told and plugins.told.
+        "inspect", "run", "sketch", "place", "mark", "dictate", "standby", "recall", "hide", "forget"}
+    assert not (missing := {v for v in lines if not re.search(rf"(?m)^{v}\b|\| {v}\b|write {v} ", drive)}), missing
+    voices = re.findall(r'(?m)^    "(\w+)": \("\w\w_', Path(native.__file__).with_name("speak.py").read_text())
+    assert voices and all(v in agents.ABOUT for v in voices), voices
+    about = native.fit(agents.ABOUT)
+    assert about in drive and about in native.prompt.GUIDE_PROMPT
+    blind = fastvoice.messages(dict(question="What can you do?"))[0].content
+    assert about in blind and fastvoice.LOOK not in blind  # Without the screen nothing else knows it.
 
     asked = []
 

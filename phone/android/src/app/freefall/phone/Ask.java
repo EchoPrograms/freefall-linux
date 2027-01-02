@@ -39,7 +39,8 @@ final class Ask extends LinearLayout {
     void update() {
         set(question, session.askId != null ? session.askText : "");
         show(this, session.askId != null);
-        no.setEnabled(session.connected && !session.answered);
-        yes.setEnabled(session.connected && !session.answered);
+        boolean can = session.localAsks() || session.connected && !session.answered;
+        no.setEnabled(can);
+        yes.setEnabled(can);
     }
 }

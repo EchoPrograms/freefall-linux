@@ -60,7 +60,9 @@ public class MainActivity extends Activity {
     private EditText host, code;
     private Composer composer;
     private TextView setupNotice, hostLabel, codeLabel, title, status, notice, line;
-    private Button connect, again, cancel;
+    private Button connect, again, cancel, alone, sign;
+    private View signRow;
+    private TextView signText;
     private ImageButton voice, snapshot, live, mic;
     private ZoomView stage;
     private LinearLayout middle, conversation;
@@ -142,6 +144,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams gap = lp(FILL, WRAP, 0);
         gap.topMargin = dp(this, 16);
         l.addView(connect, gap);
+        alone = button(this, R.string.without_laptop, v -> session.chooseLocal(true));
+        gap = lp(FILL, WRAP, 0);
+        gap.topMargin = dp(this, 8);
+        l.addView(alone, gap);
         gap = lp(FILL, WRAP, 0);
         gap.topMargin = dp(this, 8);
         l.addView(again, gap);
@@ -192,6 +198,18 @@ public class MainActivity extends Activity {
         notice = text(this, 14, R.color.error);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         l.addView(notice);
+
+        LinearLayout signing = box(this, LinearLayout.HORIZONTAL);
+        signing.setGravity(Gravity.CENTER_VERTICAL);
+        signing.setPadding(0, dp(this, 4), dp(this, 8), dp(this, 4));
+        signText = text(this, 14, R.color.text);
+        signText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        signing.addView(signText, lp(0, WRAP, 1));
+        signing.addView(sign = button(this, R.string.connect_codex, v -> {
+            if (session.signing()) session.cancelSignIn();
+            else session.signIn();
+        }));
+        l.addView(signRow = signing);
 
         LinearLayout lock = box(this, LinearLayout.HORIZONTAL);
         lock.setGravity(Gravity.CENTER_VERTICAL);
@@ -246,7 +264,7 @@ public class MainActivity extends Activity {
         return session.halts() && composer.blank();
     }
 
-    private void sendOrStop() { composer.update(session.connected, stops()); }
+    private void sendOrStop() { composer.update(session.connected || session.local(), stops()); }
 
     /** What is used at a glance: the laptop's screen and the override. The rest is in the menu. */
     private View glanceRow() {
@@ -332,8 +350,10 @@ public class MainActivity extends Activity {
     private void render() {
         boolean paired = session.paired();
         if (paired && setup.getVisibility() == View.VISIBLE) hideKeyboard();
-        show(setup, !paired);
-        show(main, paired);
+        boolean local = session.local();
+        show(setup, !paired && !local);
+        show(main, paired || local);
+        show(alone, !session.pairing);
 
         boolean pairing = session.pairing, connecting = session.connecting();
         show(codeLabel, pairing);
@@ -351,14 +371,17 @@ public class MainActivity extends Activity {
         setupNotice.setTextColor(getColor(session.denied || !pairing && !connecting ? R.color.error : R.color.text));
 
         boolean up = session.connected;
-        dot.set(getColor(up && session.barUp ? R.color.ok
+        boolean signed = session.codex.signedIn();
+        dot.set(getColor(local && signed || up && session.barUp ? R.color.ok
+                : local ? R.color.secondary
                 : up || connecting && session.notice.isEmpty() ? R.color.secondary : R.color.error), session.fiveHour, session.week);
         dot.setContentDescription(session.usage);
         dot.setClickable(!session.usage.isEmpty());
         dot.setFocusable(!session.usage.isEmpty());
         dot.setImportantForAccessibility(session.usage.isEmpty() ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        set(title, session.name.isEmpty() ? getString(R.string.app_name) : session.name);
-        String state = !up ? getString(connecting && session.notice.isEmpty() ? R.string.connecting : R.string.not_connected)
+        set(title, local || session.name.isEmpty() ? getString(R.string.app_name) : session.name);
+        String state = local ? getString(connecting ? R.string.on_phone_looking : R.string.on_phone)
+                : !up ? getString(connecting && session.notice.isEmpty() ? R.string.connecting : R.string.not_connected)
                 : !session.barUp ? getString(R.string.no_bar)
                 : session.status.isEmpty() || session.model.isEmpty() ? session.status + session.model
                 : session.status + " \u00b7 " + session.model;
@@ -373,7 +396,10 @@ public class MainActivity extends Activity {
         } else modelControl.setContentDescription(null);
         set(status, state);
         set(notice, session.notice);
-        show(notice, !up && !session.notice.isEmpty());
+        show(notice, !up && !local && !session.notice.isEmpty());
+        show(signRow, local && !signed);
+        set(signText, getString(session.signing() ? R.string.sign_in_waiting : R.string.sign_in_why));
+        set(sign, getString(session.signing() ? R.string.cancel : R.string.connect_codex));
         show(banner, up && session.locked);
         glances(up);
         stage();
@@ -383,7 +409,7 @@ public class MainActivity extends Activity {
 
         ((Ask) card).update();
 
-        boolean records = session.sound.recording();
+        boolean records = local ? session.voice.on() : session.sound.recording();
         lit(mic, records && !session.standby);
         mic.setImageResource(records ? R.drawable.ic_mic : R.drawable.ic_mic_off);
         boolean speaks = session.soundOn();
@@ -397,14 +423,15 @@ public class MainActivity extends Activity {
         live.setContentDescription(getString(session.liveOn ? R.string.live_off : R.string.live_on));
         live.setTooltipText(live.getContentDescription());
         live.setEnabled(up);
-        mic.setContentDescription(getString(!records ? R.string.mic_on : session.standby ? R.string.mic_off : R.string.mic_standby));
+        mic.setContentDescription(getString(!records ? R.string.mic_on : session.standby || local ? R.string.mic_off : R.string.mic_standby));
         mic.setTooltipText(mic.getContentDescription());
         snapshot.setEnabled(up);
         sendOrStop();
-        mic.setEnabled(up);
-        for (ImageButton b : new ImageButton[] {snapshot, live, mic}) b.setImageAlpha(up ? 255 : 100);
-        setVolumeControlStream(records ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_MUSIC);
-        if (up) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        mic.setEnabled(up || local);
+        for (ImageButton b : new ImageButton[] {snapshot, live}) b.setImageAlpha(up ? 255 : 100);
+        mic.setImageAlpha(up || local ? 255 : 100);
+        setVolumeControlStream(records && !local ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_MUSIC);
+        if (up || local && records) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         if (up && resumed && !asked && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -441,11 +468,15 @@ public class MainActivity extends Activity {
             }
             if (row.version == item.version) continue;
             row.version = item.version;
-            if (item.type <= Session.Item.ERROR) fill((TextView) row.view, item);
+            if (row.view instanceof TextView && !(row.view instanceof Button)) fill((TextView) row.view, item);
         }
     }
 
     private void fill(TextView t, Session.Item item) {
+        if (item.type == Session.Item.NOTE) {
+            t.setTextSize(13);
+            t.setTextColor(getColor(R.color.secondary));
+        }
         if (item.type == Session.Item.USER) t.setTextColor(getColor(item.done ? R.color.text : R.color.secondary));
         // TalkBack reads an answer once, when it is complete, not at every piece of the stream
         if (item.done && item.type != Session.Item.USER) t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -471,7 +502,7 @@ public class MainActivity extends Activity {
     private View rowView(Session.Item item) {
         if ((item.type == Session.Item.SNAPSHOT || item.type == Session.Item.SENT) && item.thumb != null)
             return thumb(this, item.thumb, item.text, v -> open(item));
-        if (item.type >= Session.Item.FILE) {
+        if (item.type >= Session.Item.FILE && item.type != Session.Item.NOTE) {
             Button b = button(this, R.string.app_name, v -> open(item));
             b.setText(item.text);
             b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -612,29 +643,37 @@ public class MainActivity extends Activity {
 
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
+        boolean local = session.local(), bound = session.paired();
         m.getMenu().add(0, 8, 0, R.string.companion_mode).setEnabled(session.connected);
         m.getMenu().add(0, 11, 0, R.string.independent_mode).setEnabled(session.connected);
-        m.getMenu().add(0, 9, 0, R.string.notepad).setEnabled(session.connected);
+        m.getMenu().add(0, 9, 0, R.string.notepad).setEnabled(session.connected || local);
+        if (local) {
+            m.getMenu().add(0, 12, 0, R.string.memory);
+            m.getMenu().add(0, 13, 0, getString(R.string.for_laptop, session.store.queue.size()));
+            m.getMenu().add(0, 14, 0, R.string.alexa_menu);
+        }
         String count = session.working > 0 ? getString(R.string.tasks_working, session.working) : String.valueOf(session.tasks);
         m.getMenu().add(0, 10, 0, getString(R.string.tasks) + (session.tasks > 0 ? " (" + count + ")" : ""))
                 .setEnabled(session.connected);
-        m.getMenu().add(0, 12, 0, getString(R.string.web_app)
+        m.getMenu().add(0, 20, 0, getString(R.string.web_app)
                         + (session.web != null && session.web.running() ? " " + getString(R.string.web_menu_running) : ""))
                 .setEnabled(session.connected && session.web != null);
         m.getMenu().add(0, 6, 0, R.string.guide_model)
                 .setEnabled(session.connected && session.barUp && !session.guideModels.isEmpty());
         m.getMenu().add(0, 7, 0, R.string.background_model)
                 .setEnabled(session.connected && session.barUp && !session.agentModels.isEmpty());
-        m.getMenu().add(0, 1, 0, R.string.new_conversation).setEnabled(session.connected);
+        m.getMenu().add(0, 1, 0, R.string.new_conversation).setEnabled(session.connected || local);
         m.getMenu().add(0, 2, 0, R.string.speech_speed);
         m.getMenu().add(0, 3, 0, R.string.lock).setEnabled(session.connected);
-        m.getMenu().add(0, 4, 0, R.string.other_laptop);
-        m.getMenu().add(0, 5, 0, R.string.disconnect);
+        m.getMenu().add(0, 4, 0, R.string.other_laptop).setEnabled(!local || bound);
+        m.getMenu().add(0, 5, 0, R.string.disconnect).setEnabled(!local || bound);
+        if (local && !bound) m.getMenu().add(0, 15, 0, R.string.connect_laptop);
+        if (local && session.codex.signedIn()) m.getMenu().add(0, 16, 0, R.string.sign_out);
         m.setOnMenuItemClickListener(i -> {
             switch (i.getItemId()) {
                 case 1 -> session.newConversation();
                 case 2 -> speechSpeed();
-                case 12 -> webApp();
+                case 20 -> webApp();
                 case 6 -> modelPicker(true);
                 case 7 -> modelPicker(false);
                 case 8 -> startActivity(new Intent(this, CompanionActivity.class));
@@ -642,6 +681,11 @@ public class MainActivity extends Activity {
                 case 9 -> startActivity(new Intent(this, NotesActivity.class));
                 case 10 -> startActivity(new Intent(this, TasksActivity.class));
                 case 3 -> session.send(Json.of("op", "lock"));
+                case 12 -> memories();
+                case 13 -> requests();
+                case 14 -> startActivity(new Intent(this, AlexaActivity.class));
+                case 15 -> session.chooseLocal(false);
+                case 16 -> session.signOut();
                 case 4 -> {
                     host.setText("");
                     session.disconnect(true);
@@ -651,6 +695,35 @@ public class MainActivity extends Activity {
             return true;
         });
         m.show();
+    }
+
+    private void memories() {
+        List<String> all = session.store.memories();
+        list(R.string.memory, R.string.no_memories, all,
+                i -> confirm(all.get(i), () -> session.store.memoryChange(all.get(i), null)));
+    }
+
+    private void requests() {
+        List<Store.Request> all = List.copyOf(session.store.queue);
+        list(R.string.for_laptop_title, R.string.no_requests,
+                all.stream().map(r -> r.text + "\n" + getString(R.string.waiting)).toList(),
+                i -> confirm(all.get(i).text, () -> session.store.laterRemove(all.get(i).id)));
+    }
+
+    private void list(int title, int none, List<String> entries, java.util.function.IntConsumer tapped) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(title).setNegativeButton(android.R.string.cancel, null);
+        if (entries.isEmpty()) b.setMessage(none);
+        else b.setItems(entries.toArray(new String[0]), (dialog, i) -> tapped.accept(i));
+        b.show();
+    }
+
+    private void confirm(String what, Runnable removal) {
+        new AlertDialog.Builder(this).setTitle(R.string.remove_entry).setMessage(what)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.remove, (dialog, which) -> {
+                    String why = session.remove(removal);
+                    if (why != null) toast(why);
+                }).show();
     }
 
     private void say() {
@@ -666,7 +739,12 @@ public class MainActivity extends Activity {
     private void toast(CharSequence s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     private void toggleMic() {
-        if (session.sound.recording()) session.micDown();
+        if (session.local()) {
+            if (session.voice.on()) session.voice.stop();
+            else if (!session.codex.signedIn()) session.signIn();
+            else if (!Background.mayRecord(this)) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
+            else session.voice.start();
+        } else if (session.sound.recording()) session.micDown();
         else if (!Background.mayRecord(this))
             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
         else if (!session.micOn(() -> toast(getString(R.string.mic_failed)))) toast(getString(R.string.mic_failed));

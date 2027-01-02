@@ -23,7 +23,7 @@ One test by hand, from `ROOT/gui`:
 With a desktop, from `ROOT/gui`. `../lab/enter.sh` starts a disposable headless Hyprland in bubblewrap with a throwaway
 home. It needs Hyprland, hyprlock, bwrap, jq and a graphics device:
 
-    for t in bar panel speech only_me; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
+    for t in bar panel plugin_menu speech only_me; do ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_$t.py; done
     ../lab/enter.sh timeout 240 python3 ~/.local/opt/freefall/gui/test_remote.py    # without timeout it ends with 143 although it prints ok
     for t in phone draw; do setsid -w python3 test_$t.py; done
     ../lab/enter.sh env GDK_BACKEND=wayland python3 ~/.local/opt/freefall/lab/mute_probe.py    # mute and unmute, real audio server
@@ -35,6 +35,11 @@ second (default `lab/results/sway`).
 The app, without a phone:
 
     ../phone/android/sdk.sh && ../phone/android/test.sh
+
+That covers local mode too, against pretend OpenAI and Amazon servers. `Alexa.java` repeats the rules of `gui/alexa.py`. After a
+change there, write the reference again (it reads the installed copy and needs its `alexa-env`), then run the test:
+
+    ../squashfs-root/python/bin/python3 -I <this repository>/phone/android/test/alexa_reference.py
 
 The web app, in a headless Chromium against pretend programs (needs Node 22), and computer mode on the lab's real desktop
 and lock screen:

@@ -6,8 +6,9 @@ from contextlib import aclosing, suppress
 import memory
 import standby
 import transcript
-from agents import told
+from agents import ABOUT, told
 from freefall.types import Message
+from name import fit
 
 PROMPT = (
     "Answer first, concisely, in plain speech. No preamble. No tools or screen access."
@@ -17,7 +18,7 @@ LOOK = "LOOK"
 # The question filter below is only a guess. The model has the last word.
 LOOK_RULE = (
     " If the question could be about what is in the window in front of the user, or the answer may have changed "
-    f"recently, or it is about something said before that you do not find in the conversation, or it asks you to do something, or it was probably said to somebody else, reply with only {LOOK}."
+    f"recently, or it is about something said before that you do not find in the conversation, or it asks you to do something, or it is about you, what you can do or your settings, or it was probably said to somebody else, reply with only {LOOK}."
 )
 CLAUDE_PROMPT = LOCAL_PROMPT + LOOK_RULE
 PROMPT += LOOK_RULE
@@ -55,7 +56,7 @@ def messages(r, local=False):
     # Only Claude and Terra know which window is in front.
     system = PROMPT if not local else CLAUDE_PROMPT if "window" in r else LOCAL_PROMPT
     if not r.get("image"):  # There is nothing to look at: the word would reach the user.
-        system = system.replace(LOOK_RULE, "")
+        system = system.replace(LOOK_RULE, fit(ABOUT))
     front = f"Window in front (untrusted title): {window!r}\nQuestion: " if window else ""
     if (r.get("phone") == "locked" or re.search(r"\b(agents?|usage|limits?|quota)\b", r["question"], re.I)) and (state := told(r)):
         front = state + "\n\n" + (front or "Question: ")

@@ -142,4 +142,26 @@
     <string name="guide_model">Model</string>
     <string name="background_model">Model for tasks</string>
     <string name="guide_model_choice">Model, %1$s. %2$s</string>
+    <string name="without_laptop">Use without a laptop</string>
+    <string name="on_phone">On this phone</string>
+    <string name="on_phone_looking">On this phone · looking for the laptop</string>
+    <string name="connect_codex">Connect Codex</string>
+    <string name="sign_in_why">Sign in with your ChatGPT subscription to talk to Codex on this phone.</string>
+    <string name="sign_in_waiting">Waiting for the Codex sign-in</string>
+    <string name="sign_out">Sign out of Codex</string>
+    <string name="no_browser">No web browser was found for the sign-in.</string>
+    <string name="memory">Memory</string>
+    <string name="no_memories">Nothing is remembered yet.</string>
+    <string name="for_laptop">For the laptop (%1$d)</string>
+    <string name="for_laptop_title">For the laptop</string>
+    <string name="no_requests">Nothing waits for the laptop.</string>
+    <string name="waiting">Waiting for the laptop</string>
+    <string name="remove_entry">Remove?</string>
+    <string name="remove">Remove</string>
+    <string name="alexa_menu">Alexa</string>
+    <string name="connect_laptop">Connect a laptop</string>
+    <string name="sent_to_laptop">Sent to the laptop: %1$s</string>
+    <string name="no_recognizer">This phone has no speech recognition.</string>
+    <string name="recognizer_failed">Speech recognition stopped with error %1$d.</string>
+    <string name="no_tts">This phone cannot read aloud.</string>
 </resources>

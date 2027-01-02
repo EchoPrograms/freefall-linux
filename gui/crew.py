@@ -13,6 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plugins
 import shell
 import usage
 import workers
@@ -66,6 +67,8 @@ class Crew:
         self.file = self.dir / "agents.json"
         self.drivers = drivers or {}  # "codex" | "claude" | "t3" -> Driver
         self.meter = meter or usage.Meter(self.dir)
+        self.plugins = plugins.Host(self.dir)
+        self.noticed = 0  # The reading that plugins saw last.
         self.jobs = jobs or shell.Jobs(lambda job: self.important("job", job=job), self.changed)
         self.agents, self.events = {}, {}
         self.watchers, self.clients = set(), set()
@@ -321,8 +324,46 @@ class Crew:
 
     async def usage(self, max_age):
         data = await self.meter.get(max_age)
+        if data["at"] > self.noticed:
+            self.noticed = data["at"]
+            self.spawn(self.ask_plugins("usage"))
         self.changed()
         return data
+
+    # Plugins
+
+    def outlook(self):
+        """What a plugin may know about the plans and the work on them. Never what a task is about."""
+        busy = {}
+        for a in self.working():
+            side = usage.provider(a["model"])
+            busy[side] = busy.get(side, 0) + 1
+        keys = ("model", "effort", "minutes", "five_hour", "week", "alone")
+        return dict(windows=usage.outlook(self.meter.data), busy=busy, history=[{k: s.get(k) for k in keys} for s in self.meter.samples[-200:]],
+                    models={k: dict(provider=m[1], label=m[2], cost=m[3]) for k, m in usage.MODELS.items()})
+
+    async def ask_plugins(self, hook, only=None):
+        for p, r in await self.plugins.hook(hook, self.outlook() if hook == "usage" else {}, only):
+            if r["say"]:
+                self.important("plugin", plugin=p.name, text=r["say"])
+
+    async def planned(self, key, effort, named):
+        """(model, notes, warning) after the plugins had their say. What the user named stays."""
+        notes, warnings = [], []
+        for _, r in await self.plugins.hook("plan", dict(self.outlook(), effort=effort, named=key if named else None, default=key)):
+            if not named and r["model"] in usage.MODELS and r["model"] != key:
+                key, notes = r["model"], []
+            notes += [r["text"]] * bool(r["text"])
+            warnings += [r["say"]] * bool(r["say"])
+        return key, notes, " ".join(warnings)[:600]
+
+    async def op_plugin(self, m):
+        id, verb = str(m.get("plugin") or ""), str(m.get("command") or "")
+        p = plugins.find(id)
+        if {"usage", "plan"} & set(p.manifest.get("hooks", ())):
+            await self.usage(300)
+        r = await self.plugins.command(id, verb, m.get("text"), self.outlook() if {"usage", "plan"} & set(p.manifest.get("hooks", ())) else {})
+        return {k: r[k] for k in ("text", "page") if r.get(k)}
 
     # Operations
 
@@ -384,7 +425,11 @@ class Crew:
         key = named
         if not key:
             key, why = usage.pick(data, effort)
-            notes.append(why)
+            picked = key
+        key, more, warning = await self.planned(key, effort, bool(named))
+        if not named:
+            notes += more or ([why] if key == picked else [f"I picked {usage.MODELS[key][2]}, as you prefer."])
+        planned = key
         if window := usage.full(data, key):
             other = "astra" if usage.provider(key) == "claude" else "opus"
             problem = usage.limit_text(data, key, window)
@@ -442,7 +487,9 @@ class Crew:
         self.engine = a["engine"]
         self.save()
         self.changed()
-        return dict(agent=a, **(dict(note=" ".join(notes)) if notes else {}))
+        if key != planned:
+            warning = ""  # It was about another model.
+        return dict(agent=a, **(dict(note=" ".join(notes)) if notes else {}), **(dict(warning=warning) if warning else {}))
 
     async def launch(self, a, prompt):
         a.update(state="working", activity="Thinking")
@@ -658,6 +705,9 @@ class Crew:
             if (busy or self.watchers) and now - self.meter.data["at"] > every and now - tried > 60:
                 tried = now
                 self.spawn(self.usage(every))
+            if self.watchers:  # Somebody hears what they say.
+                for p in self.plugins.due():
+                    self.spawn(self.ask_plugins("tick", [p]))
             with suppress(TimeoutError):
                 await asyncio.wait_for(done.wait(), 1)
 

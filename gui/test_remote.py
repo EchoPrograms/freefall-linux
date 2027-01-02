@@ -40,7 +40,7 @@ class Worker:
 
 started, launch = [], app.launch
 at_laptop = []
-app.until_source = lambda old: None
+app.until_source = lambda old, echo=None: None
 
 
 def fake(cmd, log=None, **how):
@@ -644,6 +644,181 @@ assert app.model_preferences.AGENT.read_text().strip() == "sol"
 p.say(op="model", scope="agent", id="unknown")
 idle(2, lambda: p.last("error"))
 assert g.model_options()["agentSelected"] == "sol"
+
+# What the phone keeps a copy of, and what it changed while the laptop was away.
+worker(done=True, answer="", written="", ink=[], size=[1, 1])
+remote.notepad.FOLDER, remote.memory.FILE = tmp / "keep-notes", tmp / "memory.json"
+remote.notepad.change("Shopping", "write", "milk")
+remote.memory.change(None, "Bo likes tea")
+p.link.shutdown(socket.SHUT_RDWR)
+idle(3, lambda: not g.remote.link and not g.remote.leaving)
+p = Phone()
+idle(2, lambda: p.last("state"))
+at_phone = g.remote.here
+p.say(op="kept", on=True)
+idle(2, lambda: p.last("kept"))
+assert p.last("kept") == dict(ev="kept", notes=[dict(name="Shopping", text="milk")], memories=["Bo likes tea"])
+
+
+def keeps(key, **change):
+    told = len(p.events)
+    p.say(op="keep", id=key, **change)
+    idle(2, lambda: any(e["ev"] == "keeps" for e in p.events[told:]))
+    reply = next(e for e in p.events[told:] if e["ev"] == "keeps")
+    assert reply["id"] == key, reply
+    return reply["error"]
+
+
+g.pad.show("Shopping", "milk", None)
+for _ in range(2):  # Sent again: nothing changes, and it is acknowledged again.
+    assert keeps("c1", note="shopping", was="milk", text="milk, eggs") == ""
+    assert remote.notepad.notes() == {"Shopping": "milk, eggs"}
+assert g.pad.text == "milk, eggs"
+g.pad.close()
+idle(2, lambda: p.last("kept")["notes"] == [dict(name="Shopping", text="milk, eggs")])
+for _ in range(2):  # Changed on both sides.
+    assert keeps("c2", note="Shopping", was="milk", text="milk, jam") == ""
+    assert remote.notepad.notes() == {"Shopping": "milk, eggs", "Shopping phone": "milk, jam"}
+assert keeps("c3", note="Shopping", was="milk", text="oil") == "" and remote.notepad.read("Shopping phone 2") == "oil"
+assert keeps("c4", note="Shopping", was="milk", text=None) == "" and remote.notepad.read("Shopping") == "milk, eggs"  # The change stays.
+for _ in range(2):
+    assert keeps("c5", note="Shopping phone 2", was="oil", text=None) == "" and remote.notepad.find("Shopping phone 2") is None
+assert keeps("c6", note="Gone", was="old", text="new") == "" and remote.notepad.read("Gone") == "new"  # Deleted here, changed there.
+assert keeps("c7", note="Fresh", was=None, text="a\r\nb") == "" and remote.notepad.read("Fresh") == "a\nb"
+long = "n" * 40
+remote.notepad.change(long, "write", "here")
+assert keeps("c8", note=long, was="x", text="there") == "" and remote.notepad.read("n" * 34 + " phone") == "there"
+assert keeps("c9", note="../x", was=None, text="y") == "A name has up to 40 letters, digits and spaces."
+assert keeps("c10", note=5, was=None, text="y") == keeps("c11", note="A", was=[], text="y") == "That change could not be read."
+assert keeps("c12", note="Big", was=None, text="x" * 20000).startswith("All notes together")
+
+for _ in range(2):
+    assert keeps("m1", memory=True, was=None, text=" The bike  code is blue ") == ""
+    assert list(remote.memory.kept().values()) == ["Bo likes tea", "The bike code is blue"]
+for _ in range(2):
+    assert keeps("m2", memory=True, was="Bo likes tea", text="Bo likes coffee") == ""
+    assert list(remote.memory.kept().values()) == ["Bo likes coffee", "The bike code is blue"]
+assert keeps("m3", memory=True, was="Bo likes coffee", text="The bike code is blue") == ""
+assert list(remote.memory.kept().values()) == ["The bike code is blue"]
+for _ in range(2):
+    assert keeps("m4", memory=True, was="The bike code is blue", text=None) == "" and not remote.memory.kept()
+assert keeps("m5", memory=True, was=None, text="no") == "A memory has 3 to 300 characters."
+assert keeps("m6", memory=True, was=None, text=7) == "That change could not be read."
+# None of this is using it. The bar's own tick moves "active" too, so look right around the call.
+for op in (dict(op="kept", on=True), dict(op="keep", id="u", note="Shopping", was="x", text="milk, eggs"), dict(op="later", items=[])):
+    active = g.active
+    g.remote.handle(g.remote.link, op)
+    assert g.active == active and g.remote.here == at_phone, op
+
+lock[0] = True
+idle(1.3)
+told = len(p.events)
+assert keeps("c13", note="Locked", was=None, text="applied") == ""
+idle(1.3)
+assert remote.notepad.read("Locked") == "applied" and not [e for e in p.events[told:] if e["ev"] == "kept"]
+lock[0] = False
+idle(3, lambda: p.last("kept")["notes"][0] == dict(name="Locked", text="applied"))
+remote.memory.FILE.write_text("damaged")
+told = len(p.events)
+remote.notepad.change("Locked", "write", "again")
+idle(1.3)
+assert not [e for e in p.events[told:] if e["ev"] == "kept"]
+assert keeps("m7", memory=True, was=None, text="Not over a damaged file").endswith(".")
+assert remote.memory.FILE.read_text() == "damaged"
+remote.memory.FILE.unlink()
+p.say(op="kept", on=False)
+
+# Requests for later: in order, one at a time, never twice.
+asked, ask_before = [], g.ask
+
+
+def ask_later(text, **how):
+    asked.append(text)
+    g.pending = True
+
+
+g.ask = ask_later
+later_file = tmp / "state/later.json"
+
+
+def acks():
+    return [e["id"] for e in p.events if e["ev"] == "later"]
+
+
+items = [dict(id="q1", text="First"), dict(id="q2", text="Second")]
+g.pending = False
+g.confirmation, g.summary = "q", "Sure?"
+p.say(op="later", items=items + items)
+idle(0.4)
+assert not asked and not later_file.exists() and g.confirmation == "q"
+g.confirmation, g.partial = None, True
+idle(0.3)
+assert not asked
+g.partial = False
+idle(1, lambda: acks() == ["q1"])
+idle(0.3)
+assert asked == ["First"] and g.accepted and p.last("heard")["text"] == "First" and not g.remote.here
+assert json.loads(later_file.read_text()) == ["q1"] and stat.S_IMODE(later_file.stat().st_mode) == 0o600
+p.say(op="later", items=items[:1])  # The ack was lost.
+idle(1, lambda: acks() == ["q1", "q1"])
+g.pending = False
+idle(1, lambda: acks()[-1] == "q2")
+assert asked == ["First", "Second"]
+g.pending = False
+idle(0.3)
+assert asked == ["First", "Second"]
+
+# Those still waiting when the link drops are forgotten. Sent again, each runs once.
+g.pending = True
+items = [dict(id="q2", text="Second"), dict(id="q3", text="Third")]
+p.say(op="later", items=items)
+idle(0.3)
+p.link.shutdown(socket.SHUT_RDWR)
+idle(3, lambda: not g.remote.link and not g.remote.leaving)
+g.pending = False
+idle(0.3)
+assert asked == ["First", "Second"] and not g.remote.later
+p = Phone()
+idle(2, lambda: p.last("state"))
+p.say(op="later", items=items)
+idle(1, lambda: asked[2:] == ["Third"] and sorted(acks()) == ["q2", "q3"])
+g.pending = False
+
+# stay keeps the voice at the laptop, but not while that is locked.
+at_laptop.append(1)
+g.remote.to_laptop()
+p.say(op="later", stay=True, items=[dict(id="q4", text="Fourth")])
+idle(1, lambda: asked[-1] == "Fourth")
+assert g.remote.here
+g.pending = False
+lock[0] = True
+p.say(op="later", stay=True, items=[dict(id="q5", text="Fifth")])
+idle(1, lambda: asked[-1] == "Fifth")
+assert not g.remote.here and g.remote.blind
+g.pending, lock[0] = False, False
+at_laptop.clear()
+
+# Bad input, and a store that fails.
+count = len(asked)
+p.say(op="later", items="x")
+p.say(op="later", items=[None, dict(id=1, text="a"), dict(id="b", text=" "), dict(id="c" * 65, text="a"), dict(id="d", text="a" * 2001)])
+idle(0.5)
+assert len(asked) == count and p.last("error")["text"] == "A waiting request could not be read."
+g.pending = True
+p.say(op="later", items=[dict(id=f"n{i}", text="x") for i in range(30)])
+idle(0.3)
+assert len(g.remote.later) == remote.WAITING
+later_file.write_text("damaged")
+g.pending = False
+idle(1, lambda: "could not be saved" in p.last("error")["text"])
+assert len(asked) == count and not g.remote.later
+p.say(op="later", items=[dict(id="q6", text="Sixth")])
+idle(1, lambda: "could not be checked" in p.last("error")["text"])
+assert len(asked) == count and not g.remote.later
+later_file.write_text(json.dumps([str(i) for i in range(remote.STARTED)]))
+remote.mark_started("new")
+assert len(remote.started_ids()) == remote.STARTED and remote.started_ids()[-1] == "new"
+g.ask = ask_before
 
 g.quit()
 assert not (tmp / "phone.sock").exists()
