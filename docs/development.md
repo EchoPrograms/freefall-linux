@@ -46,6 +46,7 @@ and lock screen:
 
     node ../lab/test_web.mjs
     ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_webapp.py
+    ../lab/enter.sh python3 ~/.local/opt/freefall/gui/test_local_menu.py
     LAB_PAM="auth required pam_exec.so quiet expose_authtok $HOME/out/check" ../lab/enter.sh python3 ~/.local/opt/freefall/lab/control_probe.py
 
 ## With a model (uses your subscription quota)

@@ -303,6 +303,7 @@ Freefall works with any server that speaks the OpenAI chat API: Ollama, LM Studi
 
 - To see the screen and act on it, the model has to take pictures (a vision model). Freefall tries that when it starts.
   A text-only model answers questions, but knows nothing of the screen.
+- Small models (4B) answer questions about the screen, but often get stuck on tasks with several steps. Use a larger one for those.
 - Give it at least 8192 tokens of context. Some servers start with less and then cut off the instructions without a word.
 - `http://` works for this computer and your own network, not for a server on the internet, which needs `https://`. What
   goes to another computer over `http://` is not encrypted. Servers that want a key are not supported.
