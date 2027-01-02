@@ -343,4 +343,4 @@ Freefall is installed.
 2. Start it: 'Freefall' in your application menu, or ~/.local/bin/freefall-gui
 3. Add a key that stops it, and if you use Waybar a button: see $root/integrations/README.md
 DONE
-has codex || note "codex is not installed. The bar uses Claude Code or FastFlowLM if you have one of those."
+has codex || note "codex is not installed. The bar uses Claude Code if you have it, or a local model server (click the model name)."

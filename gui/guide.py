@@ -25,6 +25,7 @@ import transcript
 from agents import ABOUT
 from ahead import composes, errand, informational, ready, remaining
 import compositor
+from local_models import chosen
 from name import CALL, fit
 
 PROMPT = fit("""You are Freefall Guide on a Linux desktop. Talk to the user, never execute actions.
@@ -42,7 +43,7 @@ have clicked. If no image is provided, answer conversationally without annotatio
 
 def drawing(question, local=False):
     """What to draw, when that is the whole request. Anything that names a place, an app or a thing on the
-    screen goes to the planner. Qwen cannot plan that, so it draws whatever is to be on the screen."""
+    screen goes to the planner. A local model cannot plan that, so it draws whatever is to be on the screen."""
     m = re.fullmatch(
         r"(?:(?:please|now|can you|could you)[ ,]+)*(?:draw|sketch|doodle) (?:me |us )?(.{1,200}?)"
         r"( (?:on|over) (?:(?:the|my|this) )?(?:screen|overlay|display))?(?:,? please)?",
@@ -208,13 +209,13 @@ class Session:
         from native import Connection
 
         if self.local:
-            from npu import Local
+            from local import Local
 
             self.provider = Local()
         elif self.claude:
             from claude_cli import Claude
 
-            # Haiku answers fast enough to draft in the pause, like local Flash.
+            # Haiku answers fast enough to draft in the pause, like a local model.
             self.provider = self.flash = Claude()
         else:
             cfg = load_config()
@@ -236,9 +237,14 @@ class Session:
                 self.chat.prepare(speech_prompt), self.native.prepare_guide(cfg)
             )
         if self.local:
-            from fastvoice import FLASH, messages
+            from fastvoice import messages
 
-            flash = Local(FLASH)
+            flash = self.provider.quick()
+            if flash is self.provider:
+                self.flash = flash
+                if not flash.blind:
+                    await flash.prime_guide()
+                return
             try:
                 async with asyncio.TaskGroup() as warmup:
                     warmup.create_task(flash.warm())
@@ -270,6 +276,8 @@ class Session:
     def heard(self, r):
         """Start the finished steps of a sentence that is still being spoken."""
         if r["mode"] not in ("drive", "dry-run") or not r.get("image"):
+            return
+        if self.local and (not self.provider or not self.provider.ready or self.provider.blind):
             return
         a = self.ahead
         if a is None or a["id"] != r["id"]:
@@ -548,6 +556,12 @@ class Session:
     async def drive(self, r):
         from native import Connection
 
+        if self.local and self.provider and not self.provider.ready:
+            with suppress(Exception):  # What is wrong comes up again below.
+                await self.provider.warm()
+        if self.local and self.provider and self.provider.blind:  # It cannot see the screen, so it only talks.
+            await self.verbal(dict(r, image=False))
+            return
         if not self.native:
             self.native = Connection(self.screen, self.provider, emit)
         self.native.abilities, self.native.alexa = self.abilities, self.alexa
@@ -557,7 +571,7 @@ class Session:
         from sketch import draw
 
         self.screen.clear()
-        if self.local:  # Qwen 4B writes a stroke or two after half a minute, whatever the prompt.
+        if self.local:  # A small one writes a stroke or two after half a minute, whatever the prompt.
             sorry = "The local model can't draw. Click the model name to switch to Terra or Haiku."
             emit(id=r["id"], done=True, ink=[], answer=sorry, written=sorry)
             return
@@ -591,7 +605,8 @@ class Session:
 
         warm = asyncio.create_task(warmup())
         instant = house = None
-        if not self.local:  # shortcut: Qwen has the NPU to itself; serve --decision next to it when local mode needs this.
+        # shortcut: a model of our own has the NPU to itself; serve --decision next to it when that needs this.
+        if not (self.local and chosen().startswith("flm:")):
             from abilities import Abilities
 
             self.abilities = Abilities()
@@ -722,7 +737,7 @@ class Session:
                     ):
                         self.job = asyncio.create_task(self.verbal(r))
                     elif r.get("image"):
-                        # Qwen answers from the screenshot. The others can look things up.
+                        # A local model answers from the screenshot. The others can look things up.
                         if self.local and r.get("mode") == "drive" and informational(question):
                             r = dict(r, mode="guide", drive_consent=False)
                         self.job = asyncio.create_task(self.drive(r))

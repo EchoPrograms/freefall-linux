@@ -22,7 +22,6 @@ LOOK_RULE = (
 )
 CLAUDE_PROMPT = LOCAL_PROMPT + LOOK_RULE
 PROMPT += LOOK_RULE
-FLASH = "qwen3vl-flash:4b"
 RECENT = 4000  # Characters of the conversation in a quick answer. What needs more goes to the model with the screen.
 
 

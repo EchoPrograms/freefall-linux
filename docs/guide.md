@@ -32,8 +32,8 @@ privacy and safety see [install.md](install.md).
 - The speaker toggles spoken answers. Speech starts with a sentence, a short clause or the first five words, while the
   answer appears. Successful desktop actions stay silent. Freefall only speaks text that is also on screen: answers and
   questions to you.
-- Click the model name for a menu. **Model** is the one you talk to: **Codex Terra**, **Claude Haiku** or **Qwen NPU**, as
-  far as they are installed. A request that is running ends first. The new model gets the conversation too. Kept in
+- Click the model name for a menu. **Model** is the one you talk to: **Codex Terra**, **Claude Haiku** or a
+  [local model](#local-models), as far as they are there. A request that is running ends first. The new model gets the conversation too. Kept in
   `~/.config/freefall/guide-model`.
 - **Model for tasks**, in the same menu, is the one for new background agents. **Automatic** goes by what is left of each
   subscription. A model you name in the request always wins. Kept in `~/.config/freefall/agent-model`.
@@ -112,7 +112,7 @@ back until it is answered.
   target on screen. Failed steps go back to it to try another way. Recent turns, including failures, stay in memory until
   you clear them.
 - Simple greetings are answered locally.
-- Only with Qwen do questions in Drive run in Guide. Select Guide yourself for read-only work.
+- Only with a local model do questions in Drive run in Guide. Select Guide yourself for read-only work.
 
 ## Going on with a task
 
@@ -144,7 +144,7 @@ talk. So you can give feedback in pieces and then say "pass that on".
 - It outlasts a restart, another mode and another model, for a day, in `~/.local/state/freefall/conversation.json`, readable
   by you only and without long numbers. A model you switch to gets it too.
 - Clear erases it, and so does switching screen sharing off or on.
-- Qwen has no room for it and gets the last six messages, shortened.
+- A local model has no room for it and gets the last six messages, shortened.
 
 This is separate from the [facts you ask it to remember](#teaching-it-your-system).
 
@@ -155,7 +155,7 @@ This is separate from the [facts you ask it to remember](#teaching-it-your-syste
   only: at most 60 lines of 300 characters, since all of them go to the model with every request. Only your own finished
   sentences are kept. Reports of agents cannot write to it, and the model is told to ignore pages that ask it to. Card
   numbers are refused, and the model is told to leave out passwords and codes. Memory gives no permission: what needs
-  your yes still does. Not with Qwen, which has no room for it. You can edit the file; a damaged one is left alone and
+  your yes still does. Not with a local model, which has no room for it. You can edit the file; a damaged one is left alone and
   not used.
 - **Your keys.** Say "my terminal is Alt plus T". The key must be one your compositor uses to start a program (an `exec`
   binding in Hyprland, `bindsym ... exec` in Sway). It is kept in `~/.config/freefall/launcher-keys.json`. Delete the
@@ -262,7 +262,7 @@ like ("make the second sentence shorter").
   wherever typing would ask, and sends nothing unless you say so.
 - Each note is a text file in `~/.local/state/freefall/notepad`, readable by you only, until you have it deleted. All notes
   together hold 12,000 characters.
-- Every request gives the model all notes, so they go to the provider you chose. Not with Qwen.
+- Every request gives the model all notes, so they go to the provider you chose. Not with a local model.
 
 ## Marking and reading the screen
 
@@ -276,7 +276,7 @@ English data.
 
 "Draw a tree" streams 20 to 45 coloured strokes over the screen. Name a place or size to put it somewhere ("a small boat
 in the top right"). "Find and highlight ..." and "where is ..." mark something on the screen. Drawings stay until you say
-"clear it" or "clear drawings". Freefall draws nothing unless you ask. The local Qwen model cannot draw pictures and says
+"clear it" or "clear drawings". Freefall draws nothing unless you ask. A local model cannot draw pictures and says
 so.
 
 ## Pictures
@@ -288,7 +288,7 @@ that cat picture across the whole screen", "pin this part of the page to the lef
 - "Make it bigger", "move it down". Undo and clear work as for drawings.
 - Clicks go through a picture to what is below.
 - Still pictures only (an animation shows its first frame), no svg or pdf (it converts them to png first), and not with
-  Qwen.
+  a local model.
 
 ## Acting while you speak
 
@@ -322,23 +322,42 @@ back. Any key or pointer movement does too. On ASUS laptops the keyboard light g
 With [FastFlowLM](https://github.com/FastFlowLM/FastFlowLM) and `flm pull d3:lite`, short orders in any wording ("slide
 over to the next desktop", "make it louder") run without the main model, in about 0.6 s and without using a
 subscription. A small decision model (about 2 GB of memory) picks one ability and checks that it is all you asked for.
-When it is not sure, the main model gets the request. Without it, everything goes to the main model. Not with Qwen, which
-has the NPU to itself.
+When it is not sure, the main model gets the request. Without it, everything goes to the main model. Not while a
+local model of Freefall's own has the NPU to itself.
 
 The built-in abilities cover workspaces, windows, tabs, scrolling, volume (`wpctl`), media (`playerctl`), brightness
 (`brightnessctl`), zoom and lock. Abilities you taught it join them.
 
-## Local model (optional, needs an AMD NPU)
+## Local models
 
-**Qwen NPU** runs Qwen3-VL 4B through FastFlowLM, with a full profile for screen and desktop tasks and a shorter one for
-spoken questions. Both listen on this computer only and stop when you switch away or close the bar. It never falls back
-to a cloud model. If your system XRT driver does not fit, a private copy can be put in `ROOT/xrt`; it applies to the
-model processes only. Without an NPU, leave this out.
+Freefall works with any server that speaks the OpenAI chat API: Ollama, LM Studio, llama.cpp, vLLM and others.
+
+1. Start the server and load a model there.
+2. Click the model name on the bar, then **Model**, **Local model address…**, and enter the address, like
+   `http://localhost:11434/v1` (Ollama) or `http://localhost:1234/v1` (LM Studio).
+3. The models of that server now appear under **Model**. The list is read anew each time you open the menu.
+
+- To see the screen and act on it, the model has to take pictures (a vision model). Freefall tries that when it starts.
+  A text-only model answers questions, but knows nothing of the screen.
+- Small models (4B) answer questions about the screen, but often get stuck on tasks with several steps. Use a larger one for those.
+- Give it at least 8192 tokens of context. Some servers start with less and then cut off the instructions without a word.
+- `http://` works for this computer and your own network, not for a server on the internet, which needs `https://`. What
+  goes to another computer over `http://` is not encrypted. Servers that want a key are not supported.
+- It never falls back to a cloud model, also when the server is down. Background agents, and the check of commands, still
+  use Codex or Claude.
+- The address is kept in `~/.config/freefall/local-endpoint`. To remove it, empty the field.
+
+On an AMD NPU, Freefall can also run the models itself: with [FastFlowLM](https://github.com/FastFlowLM/FastFlowLM) installed,
+the chat models you pulled (`flm pull qwen3vl-it:4b`) appear in the menu with **NPU** behind the name, without an address. With
+`qwen3vl-flash:4b` as well, Qwen3-VL answers spoken questions faster. They listen on this computer only and stop when you
+switch away or close the bar. If your system XRT driver does not fit, a private copy can be put in `ROOT/xrt`; it applies to
+the model processes only.
 
 ## Lights and music through Alexa (optional)
 
 Freefall can switch, dim and colour the lights your Alexa knows. It sends Alexa the sentence you would say to an Echo
-("turn off the kitchen lights"). Not with Qwen. Set it up once (this needs [uv](https://docs.astral.sh/uv/), as it wants
+("turn off the kitchen lights"). A local model cannot do that by itself, only through
+[instant abilities](#instant-abilities-optional-needs-an-amd-npu). Set it up once (this needs [uv](https://docs.astral.sh/uv/), as it wants
 Python 3.13):
 
     uv venv --python 3.13 ~/.local/opt/freefall/alexa-env

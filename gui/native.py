@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -21,7 +22,6 @@ from freefall.server.session import HEADER, Session
 import compositor
 from desktop import Desktop, call, query
 from name import fit
-from npu import MODEL
 from permission import NOT_READY, HyprlandGate
 from shortcuts import Shortcuts
 import abilities
@@ -238,7 +238,7 @@ PLACES = (
     'answer X Y "text"                         (the same, with the middle of the text at X Y: for when the user wants it in a certain place)\n'
     "                                          (without numbers it is at the bottom of the screen: for talk, and for what is not about one visible thing)\n"
 )
-if "--local" not in sys.argv:  # Too long for Qwen.
+if "--local" not in sys.argv:  # Too long for a small model.
     assert _ANSWER in prompt.GUIDE_PROMPT and _KEEP + "\n" in prompt._PROMPTS[PLATFORM]
     prompt.GUIDE_PROMPT = prompt.GUIDE_PROMPT.replace(_ANSWER, _ANSWER + PLACES) + agents.ABOUT
     prompt._PROMPTS[PLATFORM] = prompt._PROMPTS[PLATFORM].replace(_KEEP + "\n", _KEEP + "\n" + PLACES)
@@ -420,7 +420,7 @@ class DesktopSession(Session):
         if self.mode == "guide" and planning:
             from captions import Captions
 
-            # Show Qwen one acknowledged drawing per line. Replaying wire
+            # Show a small model one acknowledged drawing per line. Replaying wire
             # statuses and joined lines as examples caused invalid next turns.
             if (
                 self.guide_history
@@ -548,14 +548,15 @@ class Connection:
         cfg = load_config()
         if self.screen.local:
             await self.provider.warm()
-            cfg.provider = "openai-compatible:" + MODEL
+            os.environ["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] = "1"  # local_models.address() allows http only in the user's own network.
             cfg.base_urls["openai-compatible"] = self.provider.url
-            cfg.coordinate_space = "norm1000"
+            cfg.coordinate_space = self.provider.space
             if cfg.base_url("openai-compatible") != self.provider.url:
                 raise ValueError(
                     "Local model endpoint overridden. Check your environment."
                 )
             cfg.key_envs["openai-compatible"] = []
+            planner = self.provider.planner(cfg)
         elif self.provider.name.startswith("claude-cli:"):
             cfg.provider = self.provider.name
         elif not cfg.provider.startswith("chatgpt:"):
@@ -579,6 +580,8 @@ class Connection:
                 self.driver = None
         elif cfg.provider.startswith("claude-cli:"):
             s.planner = self.provider
+        elif self.screen.local:
+            s.planner = planner
         s.preview = self.preview
         s.desktop = self.desktop
         await s.create(
@@ -787,7 +790,8 @@ class Connection:
         self.session.planning.failed = ""
         page = await self.look()
         k = page.width / f.width
-        grid = f.width / 1000 if self.screen.local else 1, f.height / 1000 if self.screen.local else 1
+        on_grid = self.screen.local and self.provider.space == "norm1000"
+        grid = (f.width / 1000, f.height / 1000) if on_grid else (1, 1)
         lost, new = [], []
         ax, ay, aw, ah = (n * grid[i % 2] * k for i, n in enumerate(a.get("area") or [0, 0, 1e6, 1e6]))
         for text, near in a["spots"]:
@@ -1072,7 +1076,7 @@ class Connection:
         elif s.mode != "drive" or not s.consent:
             raise ValueError("Guide cannot operate the desktop")
         else:
-            if self.screen.local and self.provider.server.returncode is not None:
+            if self.screen.local and self.provider.stopped:
                 raise RuntimeError("Local model stopped")
             if v == "press" and set(cmd.args["keys"]) in CLOSING:
                 # The next tab looks like the one that should have closed, so models closed that as well.
