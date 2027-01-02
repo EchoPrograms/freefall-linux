@@ -160,7 +160,7 @@ class Session:
 
     async def warm(self):
         if self.local:
-            from npu import Local
+            from local import Local
 
             self.provider = Local()
         else:

@@ -21,7 +21,7 @@ and to the phone daemon over `phone.sock` there.
 | --- | --- |
 | Bar | `app.py`, `overlay.py` (drawings, text), `tab.py` (the bar hidden), `padbox.py` (the notepad on screen), `details.py`, `panel.py` (agents), `captions.py`, `style.css` |
 | Desktop | `compositor.py` (Hyprland and Sway), `desktop.py` (input), `access.py` (accessibility tree), `launch_app.py`, `screens.py` (capture), `lockscreen.py`, `laptop_screen.py` |
-| Models | `guide.py`, `native.py` (Drive, on Freefall's session and brain), `claude_cli.py`, `npu.py`, `conversation.py`, `effort.py`, `fastvoice.py`, `spend.py`, `usage.py` |
+| Models | `guide.py`, `native.py` (Drive, on Freefall's session and brain), `claude_cli.py`, `local.py` (any OpenAI-compatible server), `local_models.py` (its address and models), `npu.py` (optional: runs FastFlowLM), `conversation.py`, `effort.py`, `fastvoice.py`, `spend.py`, `usage.py` |
 | Speech | `listen.py`, `speak.py`, `standby.py`, `name.py`, `dictate.py`, `ahead.py` (act while you speak), `myvoice.py` and `onlyme.py` (only your voice) |
 | Skills | `abilities.py`, `shortcuts.py`, `memory.py`, `transcript.py` (the conversation), `notepad.py`, `alexa.py`, `sketch.py`, `picture.py`, `textmark.py` (words on screen), `shell.py` (background commands) |
 | Safety | `permission.py` (what asks first), with Freefall's gate |

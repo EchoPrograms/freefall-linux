@@ -1,4 +1,4 @@
-"""Offline check of token reporting, with stand-ins for Codex, Claude and FLM. No quota used.
+"""Offline check of token reporting, with stand-ins for Codex, Claude and a local server. No quota used.
 
 Run: ../squashfs-root/python/bin/python3 -I test_spend.py
 """
@@ -15,7 +15,7 @@ import spend
 from claude_cli import Worker
 import conversation
 from conversation import Conversation
-from npu import Local
+from local import Local
 from freefall.types import Message
 
 MESSAGES = [Message("system", "s"), Message("user", "hi")]
@@ -102,11 +102,11 @@ def claude():
     assert not seen
 
 
-async def flm():
+async def local_server():
     async def ask(*chunks):
         body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
-        local = Local()
-        local.url, local.warm = "http://flm/v1", lambda: asyncio.sleep(0)
+        local = Local("local:m")
+        local.url, local.warm = "http://local/v1", lambda: asyncio.sleep(0)
         local.http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=body)))
         assert "".join([t async for t in local.stream(MESSAGES, [])]) == "12345678"
 
@@ -121,7 +121,7 @@ async def main():
     spend.report = seen.append
     await codex()
     claude()
-    await flm()
+    await local_server()
     spend.report = lambda d: 1 / 0
     spend.spent("m", 1, 0, 1, 1, None)
     print("ok")

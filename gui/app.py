@@ -4,9 +4,11 @@ import compositor
 import winaudio
 import json
 import laptop_screen
+import local_models
 import math
 import model_preferences
 import myvoice
+import npu
 import os
 import plugin_menu
 import re
@@ -50,11 +52,10 @@ BRAIN = ROOT / "squashfs-root/python/bin/python3"
 VOICE = ROOT / ".venv/bin/python"
 STATE = Path(os.environ["XDG_RUNTIME_DIR"]) / "freefall-guide"
 STATE.mkdir(mode=0o700, exist_ok=True)
-# Model key -> display label, what the tooltip calls it, input hint
+# Model key -> display label, what the tooltip calls it, input hint. Local models: titles().
 BRAINS = {
     "codex": ("Codex Terra ▾", "Codex Terra", "Ask Terra…"),
     "claude": ("Claude Haiku ▾", "Claude Haiku", "Ask Claude…"),
-    "local": ("Qwen NPU ▾", "local Qwen3-VL 4B on the NPU", "Ask Qwen…"),
 }
 PREFERENCE = Path.home() / ".config/freefall/guide-model"
 VOICE_PREFERENCE = Path.home() / ".config/freefall/guide-voice"
@@ -62,11 +63,19 @@ TUCKED = Path.home() / ".config/freefall/guide-tucked"  # There while the bar is
 FAST = Path.home() / ".config/freefall/guide-fast"  # Read by conversation.py.
 
 
-NO_BRAIN = "No model is installed. Install Codex, Claude Code or FastFlowLM, then start Freefall again."
+NO_BRAIN = "No model yet. Install Codex or Claude Code and start Freefall again, or click the model name and enter the address of a local model server."
+
+
+def titles(key):
+    if key in BRAINS:
+        return BRAINS[key]
+    name = local_models.label(key)
+    short = name if len(name) <= 24 else name[:23] + "…"  # The bar stays narrow.
+    return f"{short} ▾", f"{name}, a local model", "Ask the local model…"
 
 
 def installed():
-    """The brains this computer can run, in click order."""
+    """The cloud models this computer can use, in click order."""
     try:
         codex = tomllib.loads(PREFERENCE.with_name("config.toml").read_text()).get("codex_bin")
     except (OSError, ValueError):
@@ -74,7 +83,6 @@ def installed():
     have = {
         "codex": shutil.which(str(codex or "codex")),
         "claude": shutil.which("claude") or shutil.which(str(Path.home() / ".local/bin/claude")),
-        "local": shutil.which("flm"),
     }
     return [name for name in BRAINS if have[name]]
 
@@ -242,8 +250,12 @@ class Guide:
         self.fresh = False  # The utterance started after the open question appeared.
         self.steered = None  # Id of the task that was sent more words.
         saved = model_preferences.read(PREFERENCE)
-        self.brains = installed()
+        if saved == "local":  # Before there was a choice.
+            saved = "flm:" + npu.DEFAULT
+        # A chosen local model stays chosen while its server is down: the screen must not go to the cloud instead.
+        self.brains = installed() + [saved] * (local_models.is_local(saved) and local_models.usable(saved))
         self.next_model = self.brain = saved if saved in self.brains else next(iter(self.brains), "codex")
+        self.model_picker = self.moved = None  # moved: the address of the local models is another one.
         saved = VOICE_PREFERENCE.read_text().strip() if VOICE_PREFERENCE.exists() else ""
         self.speaker = saved if saved in VOICES else next(iter(VOICES))
         self.listening = self.pending = self.accepted = self.typing = False
@@ -460,6 +472,7 @@ class Guide:
         for box in (self.form, self.notice):
             box.hide()
         self.ensure_worker()
+        self.find_models()
         self.ensure_mouth()
         self.refresh()
         self.position()
@@ -726,7 +739,7 @@ class Guide:
             return
         d = self.details
         d.session.set_text(clock(time.monotonic() - self.opened))
-        d.update(self.brain, BRAINS[self.brain][0].removesuffix(" ▾"), self.snapshot.get("usage"))
+        d.update(self.brain, titles(self.brain)[0].removesuffix(" ▾"), self.snapshot.get("usage"))
         if self.agents_panel.get_visible():
             d.usage.hide()
         d.update_voice(self.ears(), self.learning is not None)
@@ -1241,9 +1254,13 @@ class Guide:
             self.report_error(NO_BRAIN)
             return
         cmd = [BRAIN, "-I", HERE / "guide.py"]
-        if self.brain != "codex":
+        env = dict(os.environ)
+        if local_models.is_local(self.brain):
+            cmd.append("--local")
+            env["FREEFALL_LOCAL_MODEL"] = self.brain
+        elif self.brain != "codex":
             cmd.append("--" + self.brain)
-        proc = self.worker = launch(cmd, log="worker", stdin=sp.PIPE, stdout=sp.PIPE)
+        proc = self.worker = launch(cmd, log="worker", stdin=sp.PIPE, stdout=sp.PIPE, env=env)
         self.warming = True
 
         def events():
@@ -1475,16 +1492,15 @@ class Guide:
         agents.update((key, model[2]) for key, model in model_preferences.AGENT_MODELS.items())
         chosen = model_preferences.read(model_preferences.AGENT)
         return dict(
-            guide=[dict(id=key, label=brain[0].removesuffix(" ▾")) for key, brain in BRAINS.items() if key in self.brains],
+            guide=[dict(id=key, label=brain[0].removesuffix(" ▾")) for key, brain in ((key, titles(key)) for key in self.brains)],
             agent=[dict(id=key, label=label) for key, label in agents.items()],
             guideSelected=self.next_model,
             agentSelected=chosen if chosen in agents else model_preferences.AUTO,
         )
 
     def model_menu(self, button):
-        options = self.model_options()
-        if picker := getattr(self, "model_picker", None):
-            picker.destroy()
+        if self.model_picker:
+            self.model_picker.destroy()
         self.model_picker = Gtk.Menu()
         self.model_picker.attach_to_widget(button)
         for scope, label in (("guide", "Model"), ("agent", "Model for tasks")):
@@ -1492,18 +1508,111 @@ class Guide:
             self.model_picker.append(group)
             submenu = Gtk.Menu()
             group.set_submenu(submenu)
-            for choice in options[scope]:
-                key = choice["id"]
-                item = Gtk.CheckMenuItem(label=choice["label"])
-                item.set_draw_as_radio(True)
-                item.set_active(key == options[scope + "Selected"])
-                item.connect("activate", lambda _, scope=scope, key=key: self.select_model(scope, key))
-                submenu.append(item)
+            self.fill_models(submenu, scope)
+            if scope == "guide":
+                self.model_choices = submenu
         self.model_picker.append(Gtk.SeparatorMenuItem())
         self.model_picker.append(self.webapp.item())
         self.model_picker.append(self.addons.item())
         self.model_picker.show_all()
         self.model_picker.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, Gtk.get_current_event())
+
+        self.find_models()
+
+    def fill_models(self, menu, scope):
+        for child in menu.get_children():
+            child.destroy()
+        options = self.model_options()
+        for choice in options[scope]:
+            key = choice["id"]
+            item = Gtk.CheckMenuItem(label=choice["label"])
+            item.set_draw_as_radio(True)
+            item.set_active(key == options[scope + "Selected"])
+            item.connect("activate", lambda _, key=key: self.select_model(scope, key))
+            menu.append(item)
+        if scope == "guide":
+            menu.append(Gtk.SeparatorMenuItem())
+            item = Gtk.MenuItem(label="Local model address…")
+            item.connect("activate", lambda _: self.ask_address())
+            menu.append(item)
+        menu.show_all()
+
+    def find_models(self):
+        """Local models come and go with their server, so they are looked up anew."""
+        def look():
+            found = local_models.find()
+            GLib.idle_add(lambda: self.got_models(found) and False)
+
+        background(look)
+
+    def got_models(self, found):
+        kept = [k for k in dict.fromkeys((self.next_model, self.brain))
+                if local_models.is_local(k) and k not in found and local_models.usable(k)]
+        brains = [k for k in self.brains if k in BRAINS] + found + kept
+        if brains == self.brains:
+            return
+        none, self.brains = not self.brains, brains
+        if self.next_model not in brains:
+            self.next_model = next(iter(brains), "codex")
+        self.update_model()
+        if self.model_picker and self.model_picker.get_mapped():
+            self.fill_models(self.model_choices, "guide")
+            self.model_choices.reposition()
+        if none:
+            self.ensure_worker()
+        self.refresh()
+
+    def ask_address(self):
+        d, box = plugin_menu.dialog("Local models", "Connect")
+        d.set_default_response(Gtk.ResponseType.OK)
+        box.add(plugin_menu.words("Address of an OpenAI-compatible server, like Ollama, LM Studio, llama.cpp or vLLM. Its models then appear in the menu. Leave it empty to remove it."))
+        entry = Gtk.Entry(text=model_preferences.read(local_models.ADDRESS), placeholder_text="http://localhost:11434/v1", width_chars=42, activates_default=True)
+        entry.get_accessible().set_name("Address of the local model server")
+        wrong = plugin_menu.words("")
+        box.add(entry)
+        box.add(wrong)
+
+        def done(url, found, error):
+            if not d.get_visible():  # Cancelled meanwhile.
+                return
+            if not error:
+                try:
+                    local_models.save(url)
+                except OSError:
+                    error = "Couldn't save the address."
+            if error:
+                wrong.set_text(error)
+                d.set_response_sensitive(Gtk.ResponseType.OK, True)
+                return
+            d.destroy()
+            self.moved = True
+            self.got_models([f"local:{name}" for name in found] + [k for k in self.brains if k.startswith("flm:")])
+            self.find_models()
+            if found:
+                self.announce(f"Found {len(found)} local model{'s' * (len(found) != 1)}. Click the model name to choose one.")
+
+        def look(text):
+            url, found, error = "", [], ""
+            try:
+                if text.strip():
+                    url = local_models.address(text)
+                    found = local_models.served(url)
+            except ValueError as exc:
+                error = str(exc)
+            GLib.idle_add(lambda: done(url, found, error) and False)
+
+        def respond(_, response):
+            if response != Gtk.ResponseType.OK:
+                d.destroy()
+                return
+            d.set_response_sensitive(Gtk.ResponseType.OK, False)
+            wrong.set_text("Looking for models…")
+            text = entry.get_text()
+            background(lambda: look(text))
+
+        d.connect("response", respond)
+        d.show_all()
+        return d
 
     def select_model(self, scope, key):
         if scope == "guide" and key in self.brains:
@@ -1524,21 +1633,25 @@ class Guide:
         self.refresh()
 
     def apply_guide_model(self):
-        if self.brain == self.next_model or self.pending or self.acting or self.dictating or self.judging:
+        moved = self.moved and self.brain.startswith("local:")
+        if self.brain == self.next_model and not moved or self.pending or self.acting or self.dictating or self.judging:
             return False
         stop(self.worker)
         self.worker = None
+        self.moved = None
+        if self.brain == self.next_model:  # Only its server is another one.
+            return True
         self.brain = self.next_model
         self.history.clear()
         self.update_model()
         return True
 
     def update_model(self):
-        title, _, hint = BRAINS[self.brain] if self.brains else ("No model", "", "")
+        title, _, hint = titles(self.brain) if self.brains else ("No model", "", "")
         self.model.set_label(title)
         tip = "Choose the model, also for tasks, or see the web app"
         if self.brain != self.next_model:
-            tip = f"From the next request: {BRAINS[self.next_model][1]}"
+            tip = f"From the next request: {titles(self.next_model)[1]}"
         self.model.set_tooltip_text(tip)
         self.entry.set_placeholder_text(hint)
         self.update_details()
@@ -2264,7 +2377,7 @@ class Guide:
             and self.accepted
             and not self.remote.blind
             # Terra and Claude may act on a question too.
-            and (self.brain != "local" or not informational(text))
+            and (not local_models.is_local(self.brain) or not informational(text))
         )
         self.answered = ""
         self.prompt = text
@@ -2302,7 +2415,7 @@ class Guide:
         }
 
     def talk(self):
-        return "" if self.brain == "local" else self.transcript.told()  # Too long for Qwen.
+        return "" if local_models.is_local(self.brain) else self.transcript.told()  # Too long for a small model.
 
     def stop_speech(self):
         if self.reading:

@@ -72,7 +72,7 @@ times after capture.
 
     python3 voice_bench.py            # --codex uses quota
     python3 voice_bench.py --codex
-    python3 bench.py --local          # needs the NPU model
+    python3 bench.py --local          # the first local model, or FREEFALL_LOCAL_MODEL=local:NAME (flm:NAME on the NPU)
     python3 bench.py --codex
 
 Instant abilities (needs the NPU):
@@ -97,7 +97,8 @@ start a text-only answer before the utterance ends; it is shown only if the fina
 punctuation, and no draft has desktop tools. Routing uses English phrasing and may miss an indirect reference to the
 screen. Guide streams written answers while complete lines go through Freefall's parser.
 
-The NPU worker primes the system prompt with a one-token local request at startup, so later screen questions reuse it. The
+With a local model the worker primes the system prompt with a one-token request at startup, so that servers with a prompt
+cache reuse it for screen questions. The
 Codex worker shares one app-server and opens its threads at startup without sending a request or screenshot. It reuses an
 ephemeral thread for up to 12 turns with the same instructions. Chat has no tools and a separate thread from desktop
 planning. An interruption drops the thread. Spoken playback starts at a sentence boundary or when the reply ends.

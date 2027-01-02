@@ -73,7 +73,7 @@ A Claude or Codex agent works in the background while you do something else.
 - Works in a browser too, and shows and controls the computer's screen from there.
 - Hides in a small tab at the side of the screen.
 - Has six voices, a speech speed setting and a name you can change.
-- Switches between Codex and Claude, or a local model on an AMD NPU.
+- Switches between Codex, Claude and local models, from any OpenAI-compatible server (Ollama, LM Studio, llama.cpp, vLLM).
 - Controls lights and plays music through Alexa.
 
 The [guide](docs/guide.md) describes all of it.

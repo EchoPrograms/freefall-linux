@@ -22,7 +22,7 @@ Young software. It grew on one Hyprland laptop and was then made to install else
 - About 1.4 GB of downloads and 1.9 GB of disk, plus system packages.
 - A model to think with, and your own account for it: the [Codex CLI](https://github.com/openai/codex) signed in to
   ChatGPT (the default model), or [Claude Code](https://claude.com/claude-code). Their limits and prices apply.
-  A local model on an AMD NPU (FastFlowLM) is optional.
+  Or a [local model](guide.md#local-models), from any OpenAI-compatible server.
 
 Speech is turned into text and back on your own computer.
 
@@ -87,7 +87,7 @@ updates an app with one signed by the same key. What the app does: [guide](guide
 | What | Goes to |
 | --- | --- |
 | Your voice | Nowhere. Recognised and spoken on your computer. |
-| The text of what you say, screenshots while you speak or while it works, recent conversation, your memory and notepad | The model you chose: OpenAI (Codex) or Anthropic (Claude). Nobody with the local model. |
+| The text of what you say, screenshots while you speak or while it works, recent conversation, your memory and notepad | The model you chose: OpenAI (Codex) or Anthropic (Claude). Nobody with a local model, unless you entered the address of another computer: then that one. |
 | Commands it wants to judge, and work you give to agents | Claude or Codex, also when the bar uses another model. |
 | Orders for lights and music, if you set up Alexa | Amazon. |
 | Phone audio and screen, if you use the app | Your own computer, through Tailscale. |
