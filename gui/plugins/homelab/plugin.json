@@ -1,0 +1,82 @@
+{
+ "name": "Homelab",
+ "about": "Your home lab and cyber range from NetBox: alerts, service health, inventory changes and Terraform drift.",
+ "hooks": [
+  "tick"
+ ],
+ "every": 5,
+ "commands": {
+  "status": "use for a general question on how the home lab or cyber range is doing",
+  "alerts": "use when asked about alerts or what is wrong in the lab",
+  "changes": "use when asked what was added or removed in the lab lately",
+  "health": "use when asked whether lab services are up or down",
+  "terraform": "use when asked about Terraform drift or missing lab machines",
+  "find": "use to look up one lab machine, service or address. Text: a name, an address or part of it",
+  "dashboard": "use when asked to show or open the homelab dashboard"
+ },
+ "buttons": [
+  {
+   "label": "Homelab",
+   "command": "dashboard"
+  },
+  {
+   "label": "Alerts",
+   "command": "alerts"
+  }
+ ],
+ "settings": {
+  "netbox": {
+   "label": "NetBox address, starting with https://",
+   "default": ""
+  },
+  "speak": {
+   "label": "Say new alerts aloud",
+   "default": true
+  }
+ },
+ "secrets": {
+  "token": "NetBox API token, read only"
+ },
+ "fetch": {
+  "services": {
+   "url": "{netbox}/api/ipam/services/?limit=1000",
+   "secret": "token"
+  },
+  "vms": {
+   "url": "{netbox}/api/virtualization/virtual-machines/?limit=1000&exclude=config_context",
+   "secret": "token"
+  },
+  "devices": {
+   "url": "{netbox}/api/dcim/devices/?limit=1000&exclude=config_context",
+   "secret": "token"
+  },
+  "addresses": {
+   "url": "{netbox}/api/ipam/ip-addresses/?limit=1000",
+   "secret": "token"
+  },
+  "clusters": {
+   "url": "{netbox}/api/virtualization/clusters/?limit=1000",
+   "secret": "token"
+  },
+  "sites": {
+   "url": "{netbox}/api/dcim/sites/?limit=1000",
+   "secret": "token"
+  },
+  "journal": {
+   "url": "{netbox}/api/extras/journal-entries/?ordering=-created&limit=200",
+   "secret": "token"
+  },
+  "changes": {
+   "url": "{netbox}/api/core/object-changes/?action=create&action=delete&ordering=-time&limit=1000",
+   "secret": "token"
+  },
+  "jobs": {
+   "url": "{netbox}/api/core/jobs/?status=completed&ordering=-completed&limit=200&fields=id,object_type,object_id,status,completed",
+   "secret": "token"
+  },
+  "scripts": {
+   "url": "{netbox}/api/extras/scripts/?limit=100",
+   "secret": "token"
+  }
+ }
+}

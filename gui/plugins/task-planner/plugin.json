@@ -1,0 +1,14 @@
+{
+ "name": "Task planner",
+ "about": "Picks the model you prefer for a task, and warns before a task or your pace could use up a plan.",
+ "hooks": ["usage", "plan"],
+ "commands": {
+  "forecast": "what is left of each plan, how fast it goes, and which model a task would get. Text: the effort, if they named one"
+ },
+ "buttons": [{"label": "What fits now", "command": "forecast"}],
+ "settings": {
+  "prefer": {"label": "Models to prefer, best first", "default": "opus, sonnet"},
+  "reserve": {"label": "Only when those are really low", "default": "astra, sol"},
+  "low": {"label": "Really low: percent left", "default": 10}
+ }
+}

@@ -185,6 +185,13 @@ does what you wanted next, like opening the result. You need your own access to 
   line tools and costs no model turn.
 - Each agent gets its own folder in `~/Freefall`, or the project folder you name.
 
+The task planner picks the model of a task and warns when a plan could run out. See [Plugins](plugins.md).
+
+## Plugins
+
+They add commands, buttons, settings and colours, and run in a sandbox. [Plugins](plugins.md) says which come with Freefall
+and how to make one.
+
 ## Background terminal
 
 For files, system information and commands nobody needs to watch, Freefall runs a command in the background. Plainly
