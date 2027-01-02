@@ -40,7 +40,7 @@ class Worker:
 
 started, launch = [], app.launch
 at_laptop = []
-app.until_source = lambda old: None
+app.until_source = lambda *_: None
 
 
 def fake(cmd, log=None, **how):

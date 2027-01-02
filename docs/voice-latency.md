@@ -1,8 +1,40 @@
 # From your last word to Freefall's first sound
 
-Research, 2 January 2027. Nothing in the installed program was changed. No microphone or speaker was used.
+Research and changes, 2 January 2027. No microphone or speaker was used.
 
-## Short answer
+## What was changed
+
+**The voice reads whole phrases.** An answer is cut only at punctuation. After 15 words without any, it is cut before a word like
+"that" or "and". Kokoro plans the melody for the whole phrase and then makes the sound in pieces, so the first is ready after
+about 0.3 s. Before, five words without a melody of their own took about 0.45 s. The voices are the same.
+
+**It waits through pauses.** The model still starts about 0.4 s after your last word. Nothing is said or done until you have been
+quiet for about 1.4 s, or 2 s if the recogniser wrote no full stop (`SETTLE` and `DOUBT` in `gui/app.py`). If you go on before
+that, or before the answer is heard, both halves become one request.
+
+- "Stop" and answers to a yes-or-no question never wait. Nor do instant commands, like the lights or opening an app.
+- Once a task has acted, new words go to it as before, because asking again would do things twice.
+- A cough in that time starts the request again, which costs about a second and some tokens.
+
+Median of six questions to Terra, ms after the last audible sound:
+
+| | Before, two runs | Now, one run |
+|---|---|---|
+| First word of the answer | 1101 and 1478 | 1280 |
+| Voice ready after the text | 448 and 358 | 293 |
+| **First sound** | **1658 and 1987** | **1831** |
+
+So it is about as fast as before, now with whole phrases and the wait. The model is the largest part, and varies most.
+
+**Checked:** in 24 sentences by four voices, the recogniser understood the sound in pieces as well as the sound in one go. Every piece was
+ready before the one in front of it had been played. Nobody has judged it by ear yet.
+
+**Corrected since the research:** the smaller fp16 and int8 models are not worth it. Measured again, fp16 was no faster, and int8
+changed the sound. Pocket TTS is no longer needed for the speed.
+
+What follows is the research from before the change.
+
+## Short answer, before the change
 
 - **The odd inflection comes from `SpeechStream` in `gui/speak.py`.** While an answer streams in, it sends the first
   piece to the voice after five words, even in the middle of a phrase. The voice then speaks a fragment as if it were
@@ -116,28 +148,15 @@ that act on the screen or the lights would feel the wait most.
 
 Cost: a cancelled start uses some tokens. That already happens today.
 
-## Order of work
+## Repeat the measurement
 
-1. Join the halves and hold speech and actions back (`hear`, `event` and `run` in `gui/app.py`). Fixes the interruptions.
-2. Cut only at punctuation, with the 15-word limit (`SpeechStream`), together with the fp16 or int8 Kokoro after listening to it.
-3. Try Pocket TTS. If you like a voice, it replaces step 2's model and removes the delay.
-4. Let quick questions that need no screen go to Haiku, and keep Terra for the rest. Its answers need checking first: in
-   the test it added doubtful details.
+Run from `lab/` of an installed copy, with the computer otherwise idle. It uses a little quota.
 
-Smaller finds:
+    ../squashfs-root/python/bin/python3 -I voice_e2e.py            # Terra
+    ../squashfs-root/python/bin/python3 -I voice_e2e.py --claude   # Haiku
+    ../.venv/bin/python ../gui/test_voice.py                       # the voice alone
 
-- `gui/voice_bench.py codex` is broken: its requests carry no `output`, so every answer is an error.
-- Terra's "fast mode" was not measured. It uses more of the plan.
-
-## Repeat the measurements
-
-Run from `~/.local/opt/freefall/lab` after installing, with the computer otherwise idle.
-
-    ../squashfs-root/python/bin/python3 -I voice_e2e.py            # Terra, uses a little quota
-    ../squashfs-root/python/bin/python3 -I voice_e2e.py --claude   # Haiku, uses a little quota
-    ../.venv/bin/python voice_melody.py                            # cut against whole, writes samples to results/
-    ../.venv/bin/python voice_join.py                              # the pause at the cut
-    ../.venv/bin/python voice_speed.py                             # smaller Kokoro models
+The scripts behind the older tables are in commit 57b9f1b.
 
 ## Sources
 

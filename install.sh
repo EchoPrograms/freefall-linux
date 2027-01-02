@@ -210,7 +210,7 @@ say "Setting up the speech environment"
 }
 "$root/.venv/bin/python" -I -m pip install --quiet --disable-pip-version-check --cache-dir "$cache/pip" \
     transcribe_cpp==0.6.0 transcribe_cpp_native==0.6.0 kokoro_onnx==0.7.0 onnxruntime==1.32.0 numpy==2.5.5 \
-    attrs==26.1.0 cloudpickle==3.1.3 dlinfo==2.0.0 espeakng_loader==0.2.4 flatbuffers==26.12.11 joblib==1.6.0 \
+    onnx==1.24.0 ml_dtypes==0.7.0 attrs==26.1.0 cloudpickle==3.1.3 dlinfo==2.0.0 espeakng_loader==0.2.4 flatbuffers==26.12.11 joblib==1.6.0 \
     packaging==26.4 phonemizer==3.6.0 protobuf==7.37.1 typing_extensions==4.16.0
 
 # ---- program files ----

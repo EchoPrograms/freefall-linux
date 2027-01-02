@@ -1,26 +1,23 @@
-"""End of speech to first sound, through the installed listener, worker and voice. No microphone, screen or speaker.
+"""End of speech to first sound, through the listener, worker and voice beside this folder. No microphone, screen or speaker.
 Uses a little Codex quota. Run: ~/.local/opt/freefall/squashfs-root/python/bin/python3 -I voice_e2e.py [--claude]"""
-import asyncio, json, re, sys, time
+import asyncio, json, sys, time
 from pathlib import Path
-ROOT = Path.home() / ".local/opt/freefall"
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "gui"))
 from voice_bench import speech
 from speak import SpeechStream
+SETTLE, DOUBT = 1.0, 1.6  # As in app.py, which cannot be imported without a display.
 QUESTIONS = ["Why is the sky blue?", "How many people live in Denmark?", "Explain what a compiler does.",
              "Why do cats purr?", "What is the difference between weather and climate?", "How does a microwave heat food?"]
 
 
-def cuts(stamps, sentence):
-    """When the first piece is complete in the stream: now, or at the end of the first sentence."""
+def first_piece(stamps):
+    """When the first piece for the voice is complete in the stream."""
     for at, text, final in stamps:
-        if sentence:
-            m = re.search(r"[.!?…](?=\s)", text)
-            if m or final:
-                return at, text[: m.end()] if m else text
-        else:
-            s = SpeechStream(); s.feed(text, final=final)
-            if s.prefix:
-                return at, s.prefix
+        s = SpeechStream()
+        s.feed(text, final=final)
+        if s.prefix:
+            return at, s.queue.get()
 
 
 async def main():
@@ -34,9 +31,11 @@ async def main():
     async def say(text):
         t = time.monotonic()
         mouth.stdin.write(json.dumps(["am_michael", text, 1.3]).encode() + b"\n")
-        n = int.from_bytes(await mouth.stdout.readexactly(4), "little")
-        await mouth.stdout.readexactly(n)
-        return (time.monotonic() - t) * 1000
+        first = None
+        while n := int.from_bytes(await mouth.stdout.readexactly(4), "little"):
+            await mouth.stdout.readexactly(n)
+            first = first or (time.monotonic() - t) * 1000
+        return first
 
     try:
         while not json.loads(await recv(mic)).get("ready"): pass
@@ -67,12 +66,13 @@ async def main():
                 if ev.get("id") == n and ev.get("written"): stamps.append((now(), ev["written"], bool(ev.get("done"))))
                 if ev.get("done"): break
             await job
-            a, piece = cuts(stamps, False); b, sentence = cuts(stamps, True)
-            x, y = await say(piece), await say(sentence)
-            row = dict(heard=heard, first_token=stamps[0][0], piece_ready=a, sentence_ready=b, done=stamps[-1][0], synth_piece=x, synth_sentence=y,
-                       sound_now=a + x, sound_sentence=b + y)
+            ready, piece = first_piece(stamps)
+            made = await say(piece)
+            free = heard + 1000 * (SETTLE if words.rstrip().endswith((".", "?", "!")) else DOUBT)
+            row = dict(heard=heard, first_token=stamps[0][0], piece_ready=ready, done=stamps[-1][0], voice=made, may_speak=free,
+                       sound=max(ready + made, free))
             rows.append(row)
-            print({k: round(v) for k, v in row.items()}, "|", piece, "|", sentence, flush=True)
+            print({k: round(v) for k, v in row.items()}, "|", piece, flush=True)
         mid = {k: round(sorted(r[k] for r in rows)[len(rows) // 2 - 1] / 2 + sorted(r[k] for r in rows)[len(rows) // 2] / 2) for k in rows[0]}
         print("median", mid)
     finally:

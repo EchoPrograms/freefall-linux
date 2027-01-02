@@ -32,7 +32,7 @@ rm -f "${home:?}/.local/bin/freefall-gui" "${home:?}/.local/share/applications/f
 
 rm -f "${home:?}/.local/bin/freefall-windows"
 for name in windows-bin windows-phone windows-root windows-t3 gui lab phone integrations voxlock squashfs-root .venv hypr/freefall-wayland hypr/wtype silero.gguf \
-    kokoro/kokoro-v1.0.onnx kokoro/voices-v1.0.bin; do
+    kokoro/kokoro-v1.0.onnx kokoro/plan.onnx kokoro/sound.onnx kokoro/voices-v1.0.bin; do
     rm -rf "${root:?}/${name:?}"
 done
 rm -rf "${root:?}"/backup-* "${root:?}"/.install.*
