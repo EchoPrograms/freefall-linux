@@ -42,7 +42,7 @@ def benchmark(brain):
             def send(**fields):
                 print(json.dumps(fields), file=proc.stdin, flush=True)
 
-            status = json.loads(proc.stdout.readline())
+            status = next(ev for ev in map(json.loads, proc.stdout) if "spent" not in ev)
             if not status.get("ready"):
                 raise RuntimeError(status)
             send(op="sample", output="fixture")

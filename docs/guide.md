@@ -252,7 +252,7 @@ that cat picture across the whole screen", "pin this part of the page to the lef
 - "Make it bigger", "move it down". Undo and clear work as for drawings.
 - Clicks go through a picture to what is below.
 - Still pictures only (an animation shows its first frame), no svg or pdf (it converts them to png first), and not with
-  Qwen.
+  a local model.
 
 ## Acting while you speak
 
