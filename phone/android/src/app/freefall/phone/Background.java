@@ -84,7 +84,10 @@ public class Background extends Service {
                 add(text, null);
             }
             showMessages(false); // also without a text: else the field shows a spinner for ever
-        } else if (LEAVE.equals(what)) session.disconnect(false);
+        } else if (LEAVE.equals(what)) {
+            if (waitsForSignIn()) session.cancelSignIn();
+            else session.disconnect(false);
+        }
         else foreground();
         return START_NOT_STICKY;
     }
@@ -129,7 +132,7 @@ public class Background extends Service {
     }
 
     private void post() {
-        String now = title() + "\n" + words() + "\n" + session.visible() + session.halts() + session.connected + session.soundOn() + mayRecord(this);
+        String now = title() + "\n" + words() + "\n" + waitsForSignIn() + session.visible() + session.halts() + session.connected + session.soundOn() + mayRecord(this);
         if (!alert && now.equals(shown)) return;
         shown = now;
         manager.notify(1, notification());
@@ -138,12 +141,16 @@ public class Background extends Service {
 
     private String name() { return session.name.isEmpty() ? getString(R.string.app_name) : session.name; }
 
+    private boolean waitsForSignIn() { return session.signing() && !session.connected; }
+
     private String title() {
+        if (waitsForSignIn()) return getString(R.string.app_name);
         return name() + " \u00b7 " + getString(!session.connected ? R.string.not_connected : !session.sound.recording() ? R.string.muted
                 : session.standby ? R.string.standby : R.string.listening);
     }
 
     private String words() {
+        if (waitsForSignIn()) return getString(R.string.sign_in_waiting);
         return session.atLaptop ? session.status : !session.line.isEmpty() ? session.line : session.standby ? getString(R.string.say_name, name())
                 : session.halts() ? session.status : ""; // else the title says it
     }
@@ -187,6 +194,7 @@ public class Background extends Service {
                 .setSmallIcon(session.sound.recording() ? R.drawable.ic_mic : R.drawable.ic_mic_off)
                 .setContentTitle(title()).setContentIntent(open()).setOngoing(true).setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE);
+        if (waitsForSignIn()) return b.addAction(action(R.drawable.ic_close, R.string.cancel, to(LEAVE)));
         if (session.connected) b.addAction(micAction()).addAction(
                 action(speaks ? R.drawable.ic_sound_off : R.drawable.ic_sound, speaks ? R.string.voice_off : R.string.voice_on, to(VOICE)));
         // Android shows three at most

@@ -36,6 +36,11 @@ The app, without a phone:
 
     ../phone/android/sdk.sh && ../phone/android/test.sh
 
+That covers local mode too, against pretend OpenAI and Amazon servers. `Alexa.java` repeats the rules of `gui/alexa.py`. After a
+change there, write the reference again (it reads the installed copy and needs its `alexa-env`), then run the test:
+
+    ../squashfs-root/python/bin/python3 -I <this repository>/phone/android/test/alexa_reference.py
+
 The web app, in a headless Chromium against pretend programs (needs Node 22), and computer mode on the lab's real desktop
 and lock screen:
 

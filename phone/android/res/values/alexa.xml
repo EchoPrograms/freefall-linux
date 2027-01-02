@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alexa_title">Alexa</string>
+    <string name="alexa_note">Freefall appears in your Amazon account as one more device. This is an unofficial way in, and Amazon can break it.</string>
+    <string name="alexa_joining">Adding Freefall to your account…</string>
+    <string name="alexa_loading">Looking for your Echos…</string>
+    <string name="alexa_choose">Which Echo carries out the orders?</string>
+    <string name="alexa_chosen">%1$s carries out the orders. Tap another one to change that.</string>
+    <string name="alexa_none">No Echo that takes orders is online. Switch one on and try again.</string>
+    <string name="alexa_unreachable">The sign-in page did not load. Check the internet connection.</string>
+    <string name="alexa_sign_out">Sign out</string>
+    <string name="alexa_signed_out">Signed out. To remove Freefall from your Amazon account, deregister the device there.</string>
+</resources>

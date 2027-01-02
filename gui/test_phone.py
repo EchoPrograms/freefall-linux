@@ -433,14 +433,14 @@ async def test():
     await wait(lambda: len(bar_got) == 7)
     client.send(op="model", scope="guide", id="claude")
     await wait(lambda: len(bar_got) == 8)
-    ops = ("screen", "override", "companion", "laptop", "do", "notes")
+    ops = ("screen", "override", "companion", "laptop", "do", "notes", "kept", "keep", "later")
     for op in ops:
         client.send(op=op, on=True)
-    await wait(lambda: len(bar_got) == 14)
+    await wait(lambda: len(bar_got) == 17)
     assert tuple(json.loads(data)["op"] for _, data in bar_got[8:]) == ops
     stranger = await Client().open()  # No hello: its picture reaches nobody.
     stranger.writer.write(phone.frame(b"B", b"file"))
-    assert await stranger.closed() == [] and len(bar_got) == 14
+    assert await stranger.closed() == [] and len(bar_got) == 17
     for name in phone.OWN_EVENTS:
         bar_writers[-1].write(phone.message(ev=name))
     bar_writers[-1].write(phone.frame(b"A", b"speech") + phone.message(ev="text", text="hi"))
