@@ -1,6 +1,7 @@
 """Freefall Guide for Hyprland and Sway. All GTK changes happen on the main loop."""
 
 import compositor
+import winaudio
 import json
 import laptop_screen
 import math
@@ -105,10 +106,10 @@ def reason(log):
     return "\n".join(line[:200] for line in lines[-1:-7:-1][::-1] if line.strip())
 
 
-def until_source(old):
+def until_source(old, echo=None):
     """Wait until the echo canceller offers its microphone, and not the one that is just closing."""
     if compositor.kind() == "windows":
-        return
+        return winaudio.wait(echo)
     if old:
         old.wait()
         time.sleep(0.1)
@@ -122,7 +123,9 @@ def until_source(old):
 def start_crew():
     """Outside the bar's service, or closing the bar would kill the agents."""
     cmd = [BRAIN, "-I", HERE / "crew.py"]
-    env = [f"--setenv={k}={os.environ[k]}" for k in ("PATH", "FREEFALL_CREW_SOCK") if k in os.environ]
+    env = [f"--setenv={k}={os.environ[k]}" for k in ("PATH", "FREEFALL_CREW_SOCK", "FREEFALL_WINDOWS",
+                                                       "FREEFALL_T3_WINDOWS_HOME", "FREEFALL_T3_WINDOWS_CLI",
+                                                       "WSL_INTEROP") if k in os.environ]
     unit = ["systemd-run", "--user", "--collect", "--quiet", "--unit=freefall-crew", *env]
     with suppress(OSError, sp.SubprocessError):
         if not sp.run([*unit, *cmd], timeout=10, stderr=sp.DEVNULL).returncode:
@@ -205,9 +208,10 @@ def monitor():
     try:
         screens = compositor.query_sync("monitors")
         active = next(m for m in screens if m["focused"])
-        return display.get_monitor_at_point(active["x"] + 1, active["y"] + 1), active[
-            "name"
-        ]
+        if compositor.kind() == "windows":
+            from winlayer import select_monitor
+            return select_monitor(display, screens, active), active["name"]
+        return display.get_monitor_at_point(active["x"] + 1, active["y"] + 1), active["name"]
     except (StopIteration, OSError, ValueError, KeyError, RuntimeError, sp.SubprocessError):
         return display.get_monitor(0), None
 
@@ -1822,12 +1826,10 @@ class Guide:
         else:
             self.update_details()
 
-    def start_voice(self):
-        if self.reader or self.echo or not self.listening:
-            return
-        self.ensure_worker()
-        # A private WebRTC echo-cancellation pair. No changes to default devices.
-        self.echo = None if self.remote.on or compositor.kind() == "windows" else launch(
+    def start_echo(self):
+        if compositor.kind() == "windows":
+            return winaudio.start(launch)
+        return launch(
             [
                 "pw-cli",
                 "-m",
@@ -1843,8 +1845,15 @@ class Guide:
             ],
             stdout=sp.DEVNULL,
         )
+
+    def start_voice(self):
+        if self.reader or self.echo or not self.listening:
+            return
+        self.ensure_worker()
+        # A private WebRTC echo-cancellation pair. No changes to default devices.
+        self.echo = None if self.remote.on else self.start_echo()
         if self.voice and self.voice.poll() is None:  # Muted before, and still loaded.
-            background(lambda p=self.voice, old=self.closing: (self.remote.on or until_source(old), GLib.idle_add(self.capture, p)))
+            background(lambda p=self.voice, old=self.closing: (self.remote.on or until_source(old, self.echo), GLib.idle_add(self.capture, p)))
             return
         self.drop_control()  # Of a listener that is gone.
         orders, self.control = os.pipe()
@@ -1876,7 +1885,7 @@ class Guide:
         reader = self.reader = self.remote.microphone(p.stdin) if self.remote.on else launch(
             [
                 "parec",
-                *([] if compositor.kind() == "windows" else ["--device=ffguide_in"]),
+                *(winaudio.route(self.echo, "ffguide_in") if compositor.kind() == "windows" else ["--device=ffguide_in"]),
                 "--latency-msec=20",
                 "--raw",
                 "--format=s16le",
@@ -1977,7 +1986,7 @@ class Guide:
             return
         if "ready" in ev:
             self.paced = False
-            background(lambda: (self.remote.on or until_source(None), GLib.idle_add(self.capture, p)))
+            background(lambda: (self.remote.on or until_source(None, self.echo), GLib.idle_add(self.capture, p)))
         elif "exit" in ev:
             if ev.get("reader", self.reader) is not self.reader:
                 return  # Muted.
@@ -2323,7 +2332,9 @@ class Guide:
             return
         # Send only synthesized speech to the echo canceller. No text in argv.
         cmd = ["paplay", "--raw", "--format=s16le", "--channels=1", f"--rate={RATE}", "--latency-msec=22"]
-        if self.echo:
+        if compositor.kind() == "windows":
+            cmd.extend(winaudio.route(self.echo, "ffguide_out"))
+        elif self.echo:
             cmd.append("--device=ffguide_out")
         # The large pipe lets the next sentence be made while this one plays.
         phone = self.remote.on

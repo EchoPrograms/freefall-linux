@@ -16,6 +16,22 @@ if ! flock -n 9; then
     systemctl --user start freefall-guide.service
     exit
 fi
+# The Windows interop socket belongs to this launch. Keep it out of global systemd settings.
+/usr/bin/python3 - "$root/windows-t3" "$XDG_RUNTIME_DIR/freefall-guide/windows.env" <<'PYTHON'
+import json
+import os
+import sys
+from pathlib import Path
+config, target = map(Path, sys.argv[1:])
+settings = config.read_text().splitlines() if config.is_file() else []
+environment = {"WSL_INTEROP": os.environ["WSL_INTEROP"]} if os.environ.get("WSL_INTEROP") else {}
+if settings:
+    home, cli = settings
+    environment.update(FREEFALL_T3_WINDOWS_HOME=home, FREEFALL_T3_WINDOWS_CLI=cli)
+with target.open("w") as output:
+    for name, value in environment.items():
+        print(name + "=" + json.dumps(value, ensure_ascii=False), file=output)
+PYTHON
 /usr/bin/python3 winbridge.py serve "$host/runtime/Scripts/python.exe" "$(wslpath -w "$host/host.py")" 9>&- &
 bridge=$!
 cleanup() {

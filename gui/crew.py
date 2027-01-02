@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shell
 import usage
 import workers
+import winpaths
 from name import fit
 
 BUSY = ("starting", "working", "waiting")
@@ -307,8 +308,9 @@ class Crew:
 
     def folder(self, id, dir):
         home = Path.home()
-        if not dir or Path(dir).expanduser() in (home, home / "Freefall"):  # Not loose in the home folder.
-            path = home / "Freefall" / id
+        dir = winpaths.to_linux(dir)
+        if not dir or Path(dir).expanduser() in (home, home / "Freefall", winpaths.projects()):  # Not loose in the home folder.
+            path = winpaths.projects() / id
         else:
             path = Path(dir).expanduser()
             path = (path if path.is_absolute() else home / path).resolve()
@@ -402,7 +404,7 @@ class Crew:
         name = " ".join(str(m.get("name") or " ".join(task.split()[:4])).split())[:60]
         base = slug(name) or "agent"
         id, n = base, 1
-        while id in self.agents or re.fullmatch(r"job-\d+", id) or (not m.get("dir") and (Path.home() / "Freefall" / id).exists()):
+        while id in self.agents or re.fullmatch(r"job-\d+", id) or (not m.get("dir") and (winpaths.projects() / id).exists()):
             n += 1
             id = f"{base}-{n}"
         engine = await self.choose_engine()

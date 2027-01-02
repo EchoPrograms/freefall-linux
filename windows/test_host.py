@@ -56,11 +56,45 @@ class HostTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 host.handle("text", text="wrong window", address="0x2")
 
+    def test_launcher_chords(self):
+        self.assertEqual(host.shortcut("CTRL+ALT+T"), dict(key="t", modmask=12, dispatcher="exec"))
+        for invalid in ("", "None", "F", "ctrl+esc", "alt+q+w", "CTRL+INVALID+G"):
+            self.assertIsNone(host.shortcut(invalid))
+        with patch.object(host, "known_folder", return_value="redirected") as lookup:
+            self.assertEqual(host.application("Documents", {}), ("folder", "redirected"))
+            lookup.assert_called_once_with("documents")
+
+    def test_t3_links(self):
+        with patch.object(host, "locked", return_value=False), patch.object(host.os, "startfile", create=True) as start:
+            link = "t3code://threads/abc-123/def-456"
+            host.handle("t3", url=link)
+            start.assert_called_once_with(link)
+            for url in ("file:///x", link + "/more", link + "?other=1"):
+                with self.assertRaises(ValueError):
+                    host.handle("t3", url=url)
+            start.assert_called_once_with(link)
+
     def test_clipboard_text(self):
         with patch.object(host, "clip", create=True) as clip:
             host.clipboard("copy", data="SGVsbG8=", mime="text/plain")
             clip.SetClipboardData.assert_called_once_with(13, "Hello")
             clip.CloseClipboard.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows interpreter required")
+    def test_native_window(self):
+        import win32api
+        import win32gui
+        import win32process
+        with patch.multiple(host, create=True, api=win32api, gui=win32gui, process=win32process,
+                            kernel=ctypes.windll.kernel32):
+            hwnd = win32gui.CreateWindowEx(0, "Edit", "Freefall fixture", 0, 10, 20, 200, 80, 0, 0, 0, None)
+            try:
+                result = host.window(hwnd)
+                self.assertEqual(result["title"], "Freefall fixture")
+                self.assertEqual(result["pid"], win32api.GetCurrentProcessId())
+                self.assertEqual(result["address"], hex(hwnd))
+            finally:
+                win32gui.DestroyWindow(hwnd)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows interpreter required")
     def test_native_worker(self):

@@ -79,13 +79,18 @@ check_required() {
         "python3-gobject python3-gobject-Gdk python3-cairo python3-gobject-cairo typelib-1_0-Gtk-3_0 typelib-1_0-GtkLayerShell-0_1 typelib-1_0-Atspi-2_0 at-spi2-core"
     need svg librsvg librsvg2-common librsvg2 gdk-pixbuf-loader-rsvg
     need "[ -d /usr/share/icons/Adwaita ]" adwaita-icon-theme adwaita-icon-theme adwaita-icon-theme adwaita-icon-theme
-    need "has grim" grim grim grim grim
-    need "has wl-copy" wl-clipboard wl-clipboard wl-clipboard wl-clipboard
-    need "has wtype" wtype wtype wtype wtype
-    need "has pw-cli" pipewire pipewire-bin pipewire-utils pipewire-tools
-    need "libfile libpipewire-module-echo-cancel.so" pipewire libpipewire-0.3-modules pipewire pipewire-modules-0_3
-    need "libfile libspa-aec-webrtc.so" pipewire libspa-0.2-modules pipewire pipewire-spa-plugins-0_2
-    need "has pipewire-pulse || has pulseaudio" pipewire-pulse pipewire-pulse pipewire-pulseaudio pipewire-pulseaudio
+    if [ "${FREEFALL_WINDOWS:-}" = 1 ]; then
+        # Use the WSLg Pulse server. Do not replace an existing PipeWire installation.
+        need "has pulseaudio || has pipewire-pulse" pulseaudio pulseaudio pulseaudio pulseaudio
+    else
+        need "has grim" grim grim grim grim
+        need "has wl-copy" wl-clipboard wl-clipboard wl-clipboard wl-clipboard
+        need "has wtype" wtype wtype wtype wtype
+        need "has pw-cli" pipewire pipewire-bin pipewire-utils pipewire-tools
+        need "libfile libpipewire-module-echo-cancel.so" pipewire libpipewire-0.3-modules pipewire pipewire-modules-0_3
+        need "libfile libspa-aec-webrtc.so" pipewire libspa-0.2-modules pipewire pipewire-spa-plugins-0_2
+        need "has pipewire-pulse || has pulseaudio" pipewire-pulse pipewire-pulse pipewire-pulseaudio pipewire-pulseaudio
+    fi
     need "has pactl && has parec && has paplay" libpulse pulseaudio-utils pulseaudio-utils pulseaudio-utils
     need "has jq" jq jq jq jq
     need "has curl" curl curl curl curl
@@ -166,7 +171,7 @@ if [ ! -d "$root/squashfs-root/python/lib/python3.12/site-packages/freefall-0.3.
 fi
 helper=$root/hypr/freefall-wayland
 helper_sha=03b6470f237e5e97eb5b51e9a830d2dd45649cfe6c48199c65016ff985c97aeb
-if ! checked "$helper" $helper_sha; then
+if [ "${FREEFALL_WINDOWS:-}" != 1 ] && ! checked "$helper" $helper_sha; then
     archive=$(fetch https://github.com/colonelpanic8/freefall/releases/download/v0.18.1/freefall-v0.18.1-linux-x86_64.tar.gz \
         2f8ec4bd355a15f3862c8526d48f82824f455c35d55176afc93875341db53f7f)
     tar -xzf "$archive" -C "$work" freefall-v0.18.1-linux-x86_64/freefall-wayland
@@ -214,7 +219,7 @@ mkdir "$work/new"
 cp -a "$repo/gui" "$repo/lab" "$repo/phone" "$repo/integrations" "$work/new/"
 rm -rf "${work:?}/new/phone/android/build"
 find "$work/new" -name __pycache__ -prune -exec rm -rf {} +
-if has wayland-scanner && has cc && has pkg-config && pkg-config --exists wayland-protocols wayland-client; then
+if [ "${FREEFALL_WINDOWS:-}" != 1 ] && has wayland-scanner && has cc && has pkg-config && pkg-config --exists wayland-protocols wayland-client; then
     "$repo/curtain/build.sh" "$work/new/gui/curtain" || note "the screen blackout helper did not build, everything else works"
 fi
 # An APK built in the installed folder stays.

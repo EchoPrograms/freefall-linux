@@ -4,6 +4,7 @@ import ctypes as c
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,50 @@ def position(m, event):
     return axis("x", "width"), axis("y", "height")
 
 
+def shortcut(chord):
+    """Only accept the same single-key launcher chords as gui/shortcuts.py."""
+    *mods, key = chord.lower().split("+")
+    bits = {"ctrl": 4, "alt": 8, "shift": 1}
+    if not mods or not re.fullmatch("[a-z0-9]", key) or not set(mods) <= bits.keys():
+        return None
+    return dict(key=key, modmask=sum(bits[m] for m in set(mods)), dispatcher="exec")
+
+
+def launchers():
+    import win32com.client
+    import pywintypes
+    result = [dict(key=key, modmask=64, dispatcher="exec") for key in ("e", "i")]
+    try:
+        shell = win32com.client.Dispatch("WScript.Shell")
+        for folder in ("Desktop", "AllUsersDesktop", "Programs", "AllUsersPrograms"):
+            root = shell.SpecialFolders(folder)
+            if not root or root.startswith("\\\\"):
+                continue
+            for link in Path(root).rglob("*.lnk"):
+                try:
+                    if binding := shortcut(shell.CreateShortcut(str(link)).Hotkey or ""):
+                        result.append(binding)
+                except (OSError, pywintypes.com_error):
+                    continue
+    except (OSError, pywintypes.com_error, AttributeError):
+        pass
+    return result
+
+
+def known_folder(name):
+    """Respect redirected Documents, Desktop, Downloads and other shell folders."""
+    import winreg
+    key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    values = {"documents": "Personal", "desktop": "Desktop", "pictures": "My Pictures",
+              "downloads": "{374DE290-123F-4565-9164-39C4925E467B}", "music": "My Music", "videos": "My Video"}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as folders:
+            value, _ = winreg.QueryValueEx(folders, values[name])
+            return os.path.expandvars(value)
+    except OSError:
+        return str(Path.home() / name.capitalize())
+
+
 def application(name, apps):
     """Only registered programs, known user folders and explicit web links."""
     url = urlsplit(name)
@@ -28,7 +73,7 @@ def application(name, apps):
         return "draft", name
     key = name.casefold()
     if key in ("documents", "desktop", "pictures", "downloads", "music", "videos"):
-        return "folder", str(Path.home() / key.capitalize())
+        return "folder", known_folder(key)
     if key in apps:
         return "app", apps[key]
     raise ValueError("open_not_found")
@@ -66,7 +111,7 @@ def monitor(name):
     return next(m for m in monitors() if m["name"] == name)
 
 
-def window(hwnd):
+def window(hwnd, displays=None):
     if not hwnd:
         return {}
     pid = process.GetWindowThreadProcessId(hwnd)[1]
@@ -85,7 +130,7 @@ def window(hwnd):
         pass
     return {"address": hex(hwnd), "class": app, "title": gui.GetWindowText(hwnd), "pid": pid,
             "at": [left, top], "size": [right-left, bottom-top], "mapped": not gui.IsIconic(hwnd),
-            "workspace": {"id": 1}, "monitor": next((m["id"] for m in monitors() if m["name"] == info["Device"]), -1)}
+            "workspace": {"id": 1}, "monitor": next((m["id"] for m in (displays or monitors()) if m["name"] == info["Device"]), -1)}
 
 
 def query(which):
@@ -97,19 +142,18 @@ def query(which):
     if which == "activewindow":
         return window(gui.GetForegroundWindow())
     if which == "clients":
-        clients = []
+        clients, displays = [], monitors()
         def add(hwnd, _):
             if gui.IsWindowVisible(hwnd) and gui.GetWindowText(hwnd):
                 try:
-                    clients.append(window(hwnd))
+                    clients.append(window(hwnd, displays))
                 except api.error:
                     pass
             return True
         gui.EnumWindows(add, None)
         return clients
     if which == "binds":
-        # Only Windows' known launcher chords count as learned launcher keys.
-        return [dict(key=key, modmask=64, dispatcher="exec") for key in ("e", "i")]
+        return launchers()
     if which == "layers":
         return {}
     raise ValueError(which)
@@ -465,6 +509,13 @@ def handle(op, **args):
         return release()
     if locked():
         raise PermissionError("Unlock Windows locally first")
+    if op == "t3":
+        url = args.get("url")
+        if url is None:
+            return handle("open", name="T3 Code")
+        if not re.fullmatch(r"t3code://threads/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+", url):
+            raise ValueError("Invalid T3 thread link")
+        return os.startfile(url)
     if op == "model":
         return model(**args)
     if op == "query":
